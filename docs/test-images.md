@@ -11,6 +11,7 @@ and bundles. Image files only: no device, mount, loop device or root.
 | Linux | `scripts/images/bundle.sh small` | builds the engine's `bcachefs`, `bcm` and the generator's fixture; makes the images, packs them, checks `bcm`, records its answers. The bundle is `/var/tmp/macbcachefs/images-small/bundle` |
 | Linux, and for each push to `main` | `scripts/images/bundle.sh full` | also old versions, lz4, gzip, large folders, many snapshots |
 | Linux | `scripts/images/bundle.sh mount` | a few rows, and an image with one large file, for `scripts/mount-trial.sh` on a Mac |
+| Linux | `scripts/images/bundle.sh kit --export` | three rows, and from them the samples of [the kit](#the-kit-for-a-mac) |
 | a Mac, or Linux | `scripts/images/check.sh BUNDLE` | builds `bcm` and compares it with the bundle; runs no other bcachefs program. `--row ROW` takes one row |
 | a Mac, or Linux | `scripts/images/check.sh BUNDLE --hostile` | the same `bcm` on damaged copies of the images: [below](#damaged-copies) |
 | Linux | `scripts/images/test-check.sh` | the tests of the check itself, with a stand-in for `bcm` |
@@ -113,6 +114,19 @@ the export did not give and two that it gave. **A failure is:**
 A failure, an older state, a note, and what only the exit code or a name with `.unverified` tells are printed with a **recipe**: row, number of the image file, seed, variant, and the size or the
 bits. `--row ROW --seed SEED --variant NAME` makes it again, **on the same bundle only**: `format` gives each new bundle other
 images, so keep the bundle of a failure. The size and bits alone are enough to change a copy of the image by hand.
+
+## The kit for a Mac
+
+For somebody without developer tools: one folder with `bcm` for both processors, `scripts/mac-kit/check.sh`, its `GUIDE.txt`
+and three samples. `.github/workflows/mac-kit.yml` makes it for a push to a branch `kit/NAME`, or by hand, and tries it on an Intel
+and an Apple Silicon Mac. The artifact `bcm-mac-kit` is the kit, `kit-result-...` what `check.sh` found there; both are kept for 14 days.
+
+`scripts/mac-kit/samples.py` takes the samples from a bundle: `sound` is the row `smoke-mixed`, `names` is `names`, `damaged` is
+`damaged-dirent`. Their trees come from the manifests, the names a Mac does not take from `scripts/images/expected.tsv`, the texts
+of `list -R` and `show-super` from the bundle's answers. `check.sh` compares all of them, the hash of every file exported and mounted
+and of eight a sample with `cat`, exit codes, that changes of a mounted sample are refused, that it can be unmounted,
+and the image's hash. It does not compare the modes and times of what was exported or mounted: `check.sh BUNDLE --export` and
+`mount-trial.sh` do. It needs only what every Mac has: `python3` and `git` would offer to install developer tools there.
 
 ## Adding a row
 

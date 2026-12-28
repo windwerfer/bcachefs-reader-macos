@@ -3,23 +3,24 @@
 # On Linux: makes real bcachefs images with the engine's own `bcachefs` and the generator pinned in TEST_IMAGES,
 # packs them, checks bcm on them and records its answers: a bundle that check.sh takes on any computer
 # (docs/test-images.md). Image files only: no device, no mount, no root.
-# usage: scripts/images/bundle.sh small|full|mount [--export]
+# usage: scripts/images/bundle.sh small|full|mount|kit [--export]
 #        small: the rows for every push; full: also the old versions, lz4, gzip and the large folders
 #        mount: a few rows for scripts/mount-trial.sh, and beside the bundle large.img.gz, with one file of 256 MiB
+#        kit: three rows, and beside the bundle samples/ for the kit of scripts/mac-kit/build.sh
 #        --export: check export too
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-usage() { echo "usage: scripts/images/bundle.sh small|full|mount [--export]" >&2; exit 2; }
+usage() { echo "usage: scripts/images/bundle.sh small|full|mount|kit [--export]" >&2; exit 2; }
 [[ $# -eq 1 || ($# -eq 2 && "$2" = --export) ]] || usage
 rows=(--profile trust --add-row symlinks --add-row damaged-dirent)
 case "$1" in
-  small) profile=windi-bundle ;;
-  full) profile=windi-full ;;
+  small) rows+=(--profile windi-bundle) ;;
+  full) rows+=(--profile windi-full) ;;
   mount)
-    profile=smoke
-    rows=()
+    rows=(--profile smoke)
     for row in symlinks damaged-dirent v1.40-plain names casefold snapshots big-dir encrypted; do rows+=(--add-row "$row"); done
     ;;
+  kit) rows=(--add-row smoke-mixed --add-row names --add-row damaged-dirent) ;;
   *) usage ;;
 esac
 [[ -n "${BCW_HEAVY:-}" ]] || exec "$ROOT/scripts/heavy.sh" "$ROOT/scripts/images/bundle.sh" "$@"
@@ -51,7 +52,7 @@ BUNDLE=$OUT/images-$1/bundle
 rm -rf "${BUNDLE%/*}"
 mkdir "${BUNDLE%/*}"
 python3 -I "$ROOT/scripts/images/check.py" bundle "$BUNDLE" "$BCM" "$bcachefs" \
-  --profile "$profile" "${rows[@]}" "${engines[@]}" "${@:2}"
+  "${rows[@]}" "${engines[@]}" "${@:2}"
 if [[ "$1" = mount ]]; then
   # Each 4 KiB begins with its number: no two are the same, and yet it packs well.
   large=${BUNDLE%/*}/large
@@ -64,5 +65,7 @@ with open(sys.argv[1], "wb") as f:
   "$bcachefs" format --source="$large" "$large.img" > /dev/null
   gzip -1 "$large.img"
   rm -r "$large"
+elif [[ "$1" = kit ]]; then
+  python3 -I "$ROOT/scripts/mac-kit/samples.py" "$BUNDLE" "${BUNDLE%/*}/samples"
 fi
 echo "bundle: ok: $(du -sh "$BUNDLE" | cut -f 1) in $BUNDLE"

@@ -1054,7 +1054,7 @@ def main(argv):
     make.add_argument("bundle", metavar="OUT", help="a folder that is not there yet")
     make.add_argument("bcm")
     make.add_argument("bcachefs", help="upstream's program")
-    make.add_argument("--profile", action="append", required=True, help="of bcachefs-test-images (repeatable)")
+    make.add_argument("--profile", action="append", default=[], help="of bcachefs-test-images (repeatable)")
     make.add_argument("--add-row", action="append", default=[], help="a row besides the profile's (repeatable)")
     make.add_argument("--fixture-bin", help="bc-fixture, for snapshots and damaged rows")
     make.add_argument("--writer-bin", help="for the lz4 and gzip rows")

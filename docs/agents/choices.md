@@ -2,6 +2,16 @@
 
 Engineering choices agents made on their own, dated, newest first, one or two lines with the reason.
 
+- 2026-12-28: The kit for a Mac compares with files made on Linux, using `shasum`, `find`, `readlink` and `awk`: a Mac without developer
+  tools has no `python3`, only a program that offers to install them. So `check.py` stays for the computers that build.
+- 2026-12-28: Its archive is a `.tar.gz` with a fixed name: it keeps the executable bits through GitHub's zip, every Mac has `tar`,
+  and the guide can name the folder. One Mac builds both processors, as Apple's SDK has both; the Apple Silicon one, the faster.
+- 2026-12-28: `check.sh` of the kit lets `bcm mount` put its socket into the kit's folder (`TMPDIR`), so that nothing is written elsewhere, unless
+  the path is too long for a socket. The usual folder is used when the guide has the user mount by hand, and in `mount-trial.sh`.
+- 2026-12-28: It refuses to start while the program has the mark of a download, and prints the command that takes the mark off this one folder,
+  instead of letting macOS end `bcm` with a message about malware in every step.
+- 2026-12-28: After a step that hangs the rest of that sample is left out, so that a `bcm` that always hangs costs minutes, not an hour.
+- 2026-12-28: The guide's optional part on a real disk uses `sudo`, as macOS gives raw disks to root only. No script of ours does it.
 - 2026-12-26: The look at the journal's buckets starts behind the newest entry that the open found whole and ends after 32 in a row
   that begin with an older one, no longer after all. Buckets are filled in ring order, so a single older one proves that nothing newer is behind
   it; 32, as many as `fs/` reads without a search, allow for damaged numbers and lost writes. Without such an entry on a disk, all are

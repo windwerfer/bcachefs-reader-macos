@@ -98,3 +98,6 @@ One short entry per finished piece of work, append-only, oldest first.
 - 2026-12-26, goal 2: its gates are met ([works](../works.md)); the reader `bcm` is on `main` for both kinds of Mac.
 - 2026-12-28: renamed to `bcachefs-reader-macos`, the program is "bcachefs reader" ([decisions](decisions.md)): links, README, the line of `bcm version`, scripts. Found by
   reading: a folder with very many snapshots may hang `bcm` ([G72](../gaps.md)).
+- 2026-12-28, goal 2 and 3: a kit with which the owner tries `bcm` on their own Mac without developer tools: `scripts/mac-kit/`,
+  `.github/workflows/mac-kit.yml` ([test images](../test-images.md#the-kit-for-a-mac), [choices](choices.md)). Its check passed its tests on Linux,
+  with stand-ins, also in bash 3.2; the kit was not built yet, and nothing of it ran on a Mac.

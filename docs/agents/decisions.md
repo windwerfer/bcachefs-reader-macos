@@ -2,6 +2,13 @@
 
 The owner's decisions, dated, newest first. An entry is never edited; a new one supersedes it.
 
+## 2026-12-29: like Linux, and a warning of ours only with approval
+- The reader behaves as bcachefs on Linux does. We are a small project, and people trust upstream's word more than ours: no alarm because
+  something *might* be wrong.
+- It may say more than Linux only if something is definitely wrong and data may be lost, in few and specific cases. The owner approves
+  each one.
+- What the reader says beyond Linux today is listed for the owner after the first test on their Mac; until then nothing new is added.
+
 ## 2026-12-28: the engine runs in a process of its own
 - If the engine crashes or hangs, our program stays usable, starts it again and tells the user: something went wrong, we cannot know what,
   the disk may be damaged. The user can try again.

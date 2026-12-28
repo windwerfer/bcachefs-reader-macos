@@ -20,6 +20,8 @@ Current state only, at most 60 lines. History is in the [devlog](docs/agents/dev
    cut off is no damage, a wrong count is judged when all files are read, a subvolume without a folder is named. Cloud job 28 at 80187a1: all green but one test, corrected since and not run again. Then apply
    the drafts `e7.py` (a symlink whose size was cut), then `e3.py` (last words with an old disk, G24), both in `/var/tmp/macbcachefs/tmp/second-look`, not tried;
    a review, the cloud's wide run, `main`.
+   Waits for the owner (decision of 2026-12-29: a warning beyond Linux needs approval): first a list of what `bcm` says or refuses beyond Linux, above all
+   files that "cannot be verified", then these rules.
    In the same branch, so that all systems say the same (rules R1 and R8 of `../bcachefs-shared/reader-behaviour.md`; agreed with `winbcachefs`):
    - a file whose recorded sector count does not fit its extents is damaged, exit 6, by default not copied, `--rescue` gives it; not if `i_sectors_dirty` is set
      (the owner, 2026-12-26, in `winbcachefs`'s decisions.md; closes G22);

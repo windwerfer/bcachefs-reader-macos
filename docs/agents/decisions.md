@@ -2,6 +2,11 @@
 
 The owner's decisions, dated, newest first. An entry is never edited; a new one supersedes it.
 
+## 2026-12-28: our own fixes do not wait for a report
+- A fix that our reader needs is published here when it is ready, also if the bcachefs project has no report of it yet. This replaces
+  "Findings without a public fix stay out of it" of 2026-12-25.
+- Reports go to the bcachefs project one at a time, the most important first. The owner sends them.
+
 ## 2026-12-28: the name "bcachefs reader"
 - The program is called "bcachefs reader", without the system's name in it, on every system. The command stays `bcm`.
 - The repository is `windwerfer/bcachefs-reader-macos` (before: `macosbcachefs`; the owner renamed it on GitHub the same day).

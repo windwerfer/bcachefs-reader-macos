@@ -2,6 +2,14 @@
 
 The owner's decisions, dated, newest first. An entry is never edited; a new one supersedes it.
 
+## 2026-12-28: we do not repair bcachefs
+- We stay very close to upstream and change its files only where that is absolutely necessary for the engine to run on macOS. A fault
+  that Linux has as well is upstream's to fix: reported if it is important, else left.
+- If one hits our users really hard, first a way not to trigger it, or a fix upstream; a fix of our own is the last resort.
+- Tests of damaged images stay: they show faults of our own code.
+- This replaces the entry below on fixes of our own, as far as the engine is meant, and "The fixes for damaged images ... go into this
+  repository too" of 2026-12-25 for new ones. Which of `patches/0004` and `0015` to `0023` go is not decided yet.
+
 ## 2026-12-28: our own fixes do not wait for a report
 - A fix that our reader needs is published here when it is ready, also if the bcachefs project has no report of it yet. This replaces
   "Findings without a public fix stay out of it" of 2026-12-25.

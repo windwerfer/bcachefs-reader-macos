@@ -1,4 +1,4 @@
-# AGENTS.md: macosbcachefs
+# AGENTS.md: bcachefs-reader-macos (macosbcachefs)
 
 Rules for every contributor, human or AI. If a document disagrees with this file, this file wins. If
 the code disagrees with a document, say so; do not silently "fix" either side.

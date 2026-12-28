@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
-//! bcm, the macosbcachefs image reader: `show-super`, `list`, `cat`, `export`,
+//! bcm, the bcachefs reader on the command line: `show-super`, `list`, `cat`, `export`,
 //! `subvolumes` and `mount` on a bcachefs image file, read-only, through bcachefs's own
 //! `fs/`. Every failure is an error with a stable exit code
 //! (`bcm_core::error::Class`), never a panic of ours.
@@ -84,7 +84,7 @@ fn dispatch(c: Command, out: &mut dyn Write, err: &mut dyn Write) -> Result<()> 
         Command::Version => write_out(
             out,
             format!(
-                "bcm {} (macosbcachefs {}, bcachefs-tools {} with the macosbcachefs patches)\n",
+                "bcm {} (bcachefs reader {}, bcachefs-tools {} with our patches)\n",
                 env!("CARGO_PKG_VERSION"),
                 option_env!("BCM_COMMIT").unwrap_or("commit unknown"),
                 upstream_short()

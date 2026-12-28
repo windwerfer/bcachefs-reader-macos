@@ -1,9 +1,9 @@
-# The macosbcachefs image reader. It links bcachefs's fs/ from bcachefs-tools/;
+# The bcachefs reader. It links bcachefs's fs/ from bcachefs-tools/;
 # its logic that needs no filesystem is bcm-core's.
 [package]
 name = "bcm"
 version = "0.1.0"
-description = "macosbcachefs image reader: show-super, list, cat, export and mount on a bcachefs image file, read-only"
+description = "bcachefs reader: show-super, list, cat, export and mount on a bcachefs image file, read-only"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

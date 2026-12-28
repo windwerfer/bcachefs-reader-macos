@@ -2,6 +2,14 @@
 
 The owner's decisions, dated, newest first. An entry is never edited; a new one supersedes it.
 
+## 2026-12-28: the name "bcachefs reader"
+- The program is called "bcachefs reader", without the system's name in it, on every system. The command stays `bcm`.
+- The repository is `windwerfer/bcachefs-reader-macos` (before: `macosbcachefs`; the owner renamed it on GitHub the same day).
+  The siblings are `bcachefs-reader-windows` and `bcachefs-reader-android`.
+- The README says at its top that this is no official part of bcachefs and that problems are reported here.
+- No new repository may take the old name, or GitHub stops forwarding it. SonarCloud's project key, the folders on our computers and
+  older entries keep `macosbcachefs`.
+
 ## 2026-12-25: names, test images, fixes, the mount trial
 - The program is called `bcm`.
 - The five new rows of damaged images go into the public `bcachefs-test-images`.

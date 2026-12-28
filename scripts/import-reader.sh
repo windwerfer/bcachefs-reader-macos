@@ -30,7 +30,7 @@ set_name() {
 # theirs COMMIT PATH: that file of the sibling with our names; its docs/ are not ours. Fails if there is none.
 theirs() {
   sibling_git show "$1:$2" 2>/dev/null |
-    sed "s/BCW/${NAME^^}/g; s/bcw/$NAME/g; s/winbcachefs/macosbcachefs/g; s#\bdocs/#../winbcachefs/docs/#g"
+    sed "s/BCW/${NAME^^}/g; s/bcw/$NAME/g; s/winbcachefs/macosbcachefs/g; s/bcachefs-reader-windows/bcachefs-reader-macos/g; s#\bdocs/#../winbcachefs/docs/#g"
 }
 sibling_git() { git -C "$SIBLING" "$@"; }
 

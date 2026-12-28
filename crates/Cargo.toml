@@ -8,7 +8,7 @@ members = ["bcm", "bcm-core"]
 edition = "2024"
 rust-version = "1.89"
 license = "GPL-2.0-only"
-repository = "https://github.com/windwerfer/macosbcachefs"
+repository = "https://github.com/windwerfer/bcachefs-reader-macos"
 
 # As bcachefs-tools' own workspace has it: funty 2.0, bitvec's, from upstream's fork.
 [patch.crates-io]

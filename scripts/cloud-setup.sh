@@ -11,7 +11,7 @@ set -euo pipefail
   { echo "usage: scripts/cloud-setup.sh --cloud-computer COMMIT (40 hex digits)" >&2; exit 2; }
 COMMIT=$2
 REPO=${REPO:-/var/tmp/macbcachefs-repo}
-URL=https://github.com/windwerfer/macosbcachefs
+URL=https://github.com/windwerfer/bcachefs-reader-macos
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 RUSTUP_VERSION=1.29.4
 RUSTUP_SHA256=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13

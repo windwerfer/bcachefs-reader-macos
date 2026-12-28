@@ -1,6 +1,6 @@
 # crates/ began as a copy of the image reader of the sibling project winbcachefs (GPL-2.0-only, the same owner).
 # scripts/import-reader.sh reads this file, merges the sibling's later changes and sets commit=.
-repository=https://github.com/windwerfer/winbcachefs
+repository=https://github.com/windwerfer/bcachefs-reader-windows
 # The commit last taken.
 commit=d3ee0f7e892b453c6ebf507e835228a385a744ca
 # Our program, and the crates NAME and NAME-core; only import-reader.sh --name changes it.

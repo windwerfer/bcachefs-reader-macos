@@ -9,7 +9,7 @@ macbcachefs_env() {
   top=$(git rev-parse --show-toplevel) || return 1
   [[ "${top##*/}" != bcachefs-tools ]] || top=${top%/*}
   [[ -f "$top/UPSTREAM" && -f "$top/scripts/heavy.sh" ]] ||
-    { echo "env.sh: $top is not a macosbcachefs checkout" >&2; return 1; }
+    { echo "env.sh: $top is not a checkout of bcachefs-reader-macos" >&2; return 1; }
   renice -n 19 -p $$ > /dev/null && ionice -c 3 -p $$ || return 1
   export MACBCACHEFS_TOP=$top
   export CARGO_TARGET_DIR=/var/tmp/macbcachefs/target-linux TMPDIR=/var/tmp/macbcachefs/tmp

@@ -114,6 +114,10 @@ apple-oss-distributions.
 
 ## Testing on Macs
 
+- **A Mac without developer tools has no `python3`, `git`, `cc` or `xcrun`:** what lies in `/usr/bin` under these names offers to install
+  the tools in a window. A script for users needs `shasum`, `find`, `awk`, `readlink`; there is no `timeout` either. From
+  Apple's documentation, not tried.
+- **A script started in the background ignores Ctrl-C, and so does all it starts,** and cannot change that. Start it with `set -m`.
 - **A test file can be missing from the Mac's build without a word:** `portable.rs` brings tests into Linux's build, and those of the RCU
   were nowhere else. `scripts/test-macos.sh` now fails if a test in `os/macos_user/` is not in what it runs.
 - **A name that selects no test passes,** and `! COMMAND` is also true when the build fails: look for the line that proves it.

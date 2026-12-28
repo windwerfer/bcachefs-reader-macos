@@ -2,6 +2,14 @@
 
 The owner's decisions, dated, newest first. An entry is never edited; a new one supersedes it.
 
+## 2026-12-29: files that cannot be checked are copied, and it is said once
+- A file that reads well, but whose part of the index is damaged, is copied under its own name. At the end stands once: "Part of the disk's
+  index is damaged. 312 files were copied that could not be checked."
+- The list beside the copy names them, apart from the damaged files. The exit code says that damage was found (6).
+- A file that is known to be damaged is left out and named, as before.
+- Approved as a case where we say more than Linux: the damage is there and can be seen. This replaces the rule that such files are left
+  out. Built after the first test on the owner's Mac.
+
 ## 2026-12-29: what the project is, and how it speaks
 - A small, calm reader that behaves like bcachefs on Linux, never writes to the disk, and speaks up only when something is really wrong.
   The test for a new idea: does it help somebody read their files, and would Linux do the same?

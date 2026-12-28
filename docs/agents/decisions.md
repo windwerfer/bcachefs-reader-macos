@@ -2,6 +2,14 @@
 
 The owner's decisions, dated, newest first. An entry is never edited; a new one supersedes it.
 
+## 2026-12-29: what the project is, and how it speaks
+- A small, calm reader that behaves like bcachefs on Linux, never writes to the disk, and speaks up only when something is really wrong.
+  The test for a new idea: does it help somebody read their files, and would Linux do the same?
+- A message says what happened, not what we suspect: "3 files could not be read", not "your disk may be damaged".
+- It says what the user can do: which files are affected, and that the rest were copied.
+- It does not blame bcachefs. If the fault can be ours, it says so.
+- Only after a crash of the engine a "may" is right, as nobody knows the cause.
+
 ## 2026-12-29: like Linux, and a warning of ours only with approval
 - The reader behaves as bcachefs on Linux does. We are a small project, and people trust upstream's word more than ours: no alarm because
   something *might* be wrong.

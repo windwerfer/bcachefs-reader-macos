@@ -6,6 +6,8 @@
                                                    bcm on them, record its answers in OUT
   check.py check-bundle BUNDLE BCM                 on any computer: every answer against the generator's manifests and
                                                    the recorded ones; runs no program but bcm
+  check.py crowded IMAGE OPS BCM                   for bundle.sh: whether bcm lists every subvolume and snapshot that the
+                                                   ops file OPS made in IMAGE, each once
   check.py unpack BUNDLE ROW DIR                   the image of ROW into DIR; its path on stdout
   check.py mounted BUNDLE ROW DIR [--copy]         for mount-trial.sh: whether DIR, where ROW is mounted, or a copy of
                                                    that, holds what `bcm list -R` on stdin and the manifest say
@@ -1004,6 +1006,35 @@ def make_bundle(options):
     return check(options, os.path.abspath(options.bcachefs))
 
 
+def crowded(options):
+    """Each folder in which the ops made subvolumes or snapshots, and nothing else, must be listed with all of them."""
+    with open(options.ops, "rb") as f:
+        made = subvolumes(f.read())
+    folders = collections.defaultdict(list)
+    for line in made.splitlines()[1:]:
+        folder, name = line.split(b" ", 4)[4].rsplit(b"/", 1)
+        folders[folder].append(name)
+    if not folders:
+        raise BadBundle("%s makes no subvolume" % options.ops)
+    reader, report = Reader(os.path.abspath(options.bcm), options.limit), Report({})
+    row, before = os.path.basename(options.image), file_sha(options.image)
+    for folder, names in sorted(folders.items()):
+        command = "list " + os.fsdecode(folder)
+        a = reader.ask(["list", options.image, os.fsdecode(folder)])
+        want = b"".join(name + b"\n" for name in sorted(names))
+        got = b"".join(line.split(b" ", 4)[-1] + b"\n" for line in a.out.splitlines())
+        if a.code != OK:
+            report.differs(row, command, "exit %d" % a.code, " instead of %d: %s" % (OK, tail(a.err)))
+        elif got != want:
+            report.differs(row, command, "not those that were made", first_difference(want, got))
+    if file_sha(options.image) != before:
+        report.fail("image changed", row, "crowded", options.image)
+    code = report.end()
+    print("crowded: %s: %s" % ("FAILED" if code else "ok", ", ".join(
+        "%d in %s" % (len(names), os.fsdecode(folder)) for folder, names in sorted(folders.items()))))
+    return code
+
+
 def mounted(options):
     """The tree at options.directory against the listing on stdin, with the content that the manifest says."""
     truth = Bundle(options.bundle, True).truth(options.row)
@@ -1062,8 +1093,12 @@ def main(argv):
     test.add_argument("bundle")
     test.add_argument("bcm")
     test.add_argument("--row", action="append", default=[], help="only this row (repeatable)")
+    crowd = commands.add_parser("crowded", help="the folders full of subvolumes in an image")
+    for argument in ("image", "ops", "bcm"):
+        crowd.add_argument(argument)
     for command in (make, test):
         command.add_argument("--export", action="store_true", help="check export too")
+    for command in (make, test, crowd):
         command.add_argument("--limit", type=int, default=120, help="seconds one run of bcm may take (default: 120)")
     for name, what in (("unpack", "the image of one row"), ("mounted", "a mounted row against `bcm list -R` on stdin")):
         command = commands.add_parser(name, help=what)
@@ -1076,6 +1111,8 @@ def main(argv):
         if options.command == "unpack":
             print(":".join(Bundle(options.bundle, True).unpack(options.row, options.directory)))
             return 0
+        if options.command == "crowded":
+            return crowded(options)
         if options.command == "mounted":
             return mounted(options)
         return make_bundle(options) if options.command == "bundle" else check(options)

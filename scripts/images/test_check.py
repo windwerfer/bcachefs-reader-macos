@@ -1052,6 +1052,36 @@ class Test(unittest.TestCase):
         os.mkdir(ghost)
         self.assert_fails("mixed/ghost: not a stand-in", ask())
 
+    def test_folders_full_of_subvolumes(self):
+        image, ops = os.path.join(self.dir, "crowded.img"), os.path.join(self.dir, "crowded.txt")
+        self.write(image, "stand-in")
+        self.write(ops, "mkdir /s\nsnapshot / /s/2 ro\nsnapshot / /s/10 ro\nmkdir /v\nsubvol /v/1\n")
+        line = "d 0755 0 1.000000000 %s\n"
+        self.write(os.path.join(self.state, "crowded.json"), json.dumps({
+            "refusal": None, "images": 1, "secret": "", "code": 0, "says": "",
+            "folders": {"/s": line % "10" + line % "2", "/v": line % "1"}}))
+
+        def ask(*args):
+            return run("crowded", image, ops, self.program, "--limit", LIMIT, *args)
+
+        code, out = ask()
+        self.assertEqual(code, 0, out)
+        self.assertIn("crowded: ok: 2 in /s, 1 in /v", out)
+        for lie, failure in (
+                ({"command": "list", "args": "/s", "out": [r"^[^\n]* 10\n", ""]}, "list /s: not those that were made: line 1"),
+                ({"command": "list", "args": "/s", "out": [r"\A([^\n]*\n)", r"\1\1"]}, "list /s: not those that were made: line 2"),
+                ({"command": "list", "args": "/v", "code": 6}, "list /v: exit 6 instead of 0"),
+                ({"command": "list", "args": "/v", "crash": 1}, "exit code -6"),
+                ({"command": "list", "write": 1}, "image changed: crowded.img")):
+            with self.subTest(failure):
+                self.lie(lie)
+                self.assert_fails(failure, ask())
+        self.lie({"command": "list", "args": "/s", "hang": 1})
+        self.assert_fails("no end within 1 s", ask("--limit", "1"))
+        self.lie()
+        self.write(ops, "mkdir /s\n")
+        self.assert_fails("makes no subvolume", ask())
+
     def test_output_has_a_limit(self):
         self.lie({"command": "subvolumes", "out": [r"\Z", "x" * 4096]})
         with mock.patch.object(check, "MAX_FILE", 1024):

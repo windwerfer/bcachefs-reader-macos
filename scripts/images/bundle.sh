@@ -53,6 +53,22 @@ rm -rf "${BUNDLE%/*}"
 mkdir "${BUNDLE%/*}"
 python3 -I "$ROOT/scripts/images/check.py" bundle "$BUNDLE" "$BCM" "$bcachefs" \
   "${rows[@]}" "${engines[@]}" "${@:2}"
+if [[ "$1" = small || "$1" = full ]]; then
+  # Two folders with more subvolumes than one transaction of the engine can look up, some 1020; with only a few more it
+  # often succeeds all the same (docs/pitfalls.md).
+  crowd=${BUNDLE%/*}/crowded
+  mkdir "$crowd" "$crowd/tree"
+  for folder in snapshots subvolumes; do echo "mkdir /$folder"; done > "$crowd/ops.txt"
+  for ((i = 1; i <= 3300; i++)); do
+    echo "snapshot / /snapshots/$i ro"
+    echo "subvol /subvolumes/$i"
+  done >> "$crowd/ops.txt"
+  truncate -s 512M "$crowd/crowded.img"
+  "$bcachefs" format --source="$crowd/tree" "$crowd/crowded.img" > /dev/null
+  "$fixture" "$crowd/crowded.img" "$crowd/ops.txt"
+  python3 -I "$ROOT/scripts/images/check.py" crowded "$crowd/crowded.img" "$crowd/ops.txt" "$BCM"
+  rm -r "$crowd"
+fi
 if [[ "$1" = mount ]]; then
   # Each 4 KiB begins with its number: no two are the same, and yet it packs well.
   large=${BUNDLE%/*}/large

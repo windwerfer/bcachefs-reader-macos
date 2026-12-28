@@ -2,6 +2,11 @@
 
 Engineering choices agents made on their own, dated, newest first, one or two lines with the reason.
 
+- 2026-12-28: `bcm` reads a folder in pieces of 128 entries, as `androidbcachefs` does: far below the 1020 subvolumes that one transaction can look
+  up. All entries count, not only subvolumes, as a listing does not tell them apart (`fs/` gives both as folders). A piece that does not get
+  on is an error, so that a damaged folder cannot hold `bcm` for ever.
+- 2026-12-28: The image with 3300 snapshots and 3300 subvolumes is made by `bundle.sh` and checked by `check.py crowded`, not by a row of
+  `bcachefs-test-images`, and not handed to the Macs: the cause is the same code on every system. 3300, as with 1100 the old reader was right in some runs.
 - 2026-12-28: The kit for a Mac compares with files made on Linux, using `shasum`, `find`, `readlink` and `awk`: a Mac without developer
   tools has no `python3`, only a program that offers to install them. So `check.py` stays for the computers that build.
 - 2026-12-28: Its archive is a `.tar.gz` with a fixed name: it keeps the executable bits through GitHub's zip, every Mac has `tar`,

@@ -100,4 +100,6 @@ One short entry per finished piece of work, append-only, oldest first.
   reading: a folder with very many snapshots may hang `bcm` ([G72](../gaps.md)).
 - 2026-12-28, goal 2 and 3: a kit with which the owner tries `bcm` on their own Mac without developer tools: `scripts/mac-kit/`,
   `.github/workflows/mac-kit.yml` ([test images](../test-images.md#the-kit-for-a-mac), [choices](choices.md)). Its check passed its tests on Linux,
-  with stand-ins, also in bash 3.2; the kit was not built yet, and nothing of it ran on a Mac.
+  with stand-ins, also in bash 3.2; then the kit was built on GitHub and passed on two Macs ([works](../works.md)).
+- 2026-12-29: `bcm` reads a folder in pieces, so one full of snapshots no longer hangs it ([G72](../gaps.md), [works](../works.md)), with unit tests and
+  an image of 3300 in `bundle.sh`. Found on the way: [G73, G74](../gaps.md).

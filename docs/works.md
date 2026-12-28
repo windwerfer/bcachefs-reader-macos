@@ -2,6 +2,29 @@
 
 Only what ran, with command, machine and date.
 
+## The kit for a Mac (2026-12-29)
+
+GitHub's computers, `mac-kit.yml` run 52405131439 at a93b3a1, **macOS 15.8.3 on Intel and macOS 26.7.3 on Apple Silicon**: the kit was built on a Mac,
+unpacked on both without the repository, and its `check.sh` ended with exit 0, 35 steps OK, none failed, in 22 and 14 s. One optimized program for both
+processors: `show-super`, `list`, `cat`, `export` and `mount` of a sound, an oddly named and a damaged sample; a write into the mount was refused, no sample
+changed, no mount was left. The first run of `bcm mount` on Apple Silicon and on macOS 26.
+
+**Not proved:** Finder by hand, a Mac with OpenCore, a real disk.
+
+## Folders full of snapshots (2026-12-28 and 2026-12-29)
+
+The dev container, Linux x86_64, on `second-look` with `main` merged (48009c4 and the change of this entry), debug builds unless said otherwise.
+Images made with `bcachefs format` and `bc-fixture`; `bcachefs fsck -n` found nothing wrong in the one of 1100:
+
+- **Before,** `bcm list IMAGE /snapshots` under `timeout 60`: "trans path overflow", no name, no end. The overflow came in 8 of 8 counted runs with 1100
+  snapshots, but some earlier runs on that image were right; with 3300 in 10 of 10, one of them an abort. 1100 empty subvolumes: 3 of 5.
+- **After:** exit code 0, each name once, no overflow: 1100 snapshots 10 of 10, 1100 subvolumes 10 of 10, 3300 snapshots 6 of 6, and 30 of 30 with
+  a release build. The image file had the same SHA-256 afterwards.
+- **`scripts/images/bundle.sh small --export`:** exit 0, 27 rows, 509 runs, no failure, and `crowded: ok: 3300 in /snapshots, 3300 in /subvolumes`.
+  `scripts/test-reader.sh` (299 tests, compiled for both Macs) and `scripts/images/test-check.sh` (36 tests) passed.
+
+**Not proved:** any of it on a Mac, or through `bcm mount`.
+
 ## All test images on four Macs (2026-12-26)
 
 GitHub's computers, `ci.yml` run 51867034177 at 012cf90, **macOS 15.8.3 and 26.7.3, each on Intel and on Apple Silicon**, debug builds, the same on

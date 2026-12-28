@@ -622,20 +622,11 @@ impl Tree for Image {
                 return (Vec::new(), Err(e));
             }
         };
-        let mut found = Entries {
-            // 0 and 1 are `.` and `..`, which readdir's caller adds
-            pos: 2,
-            entries: Vec::new(),
-            left: room,
-            full: false,
-        };
-        let read = self
-            .noted(dirent::readdir(fs, dir, &mut hash, &mut found))
-            .map_err(|e| engine_error(Class::Read, "reading a directory", &e));
-        let read = match found.full {
-            true => read.and(Err(too_many_names(room))),
-            false => read,
-        };
+        let mut found = Entries::new(room);
+        let read = found.read_in_pieces(|found| {
+            self.noted(dirent::readdir(fs, dir, &mut hash, found))
+                .map_err(|e| engine_error(Class::Read, "reading a directory", &e))
+        });
         let mut entries = found.entries;
         entries.sort_by(|a, b| a.name.cmp(&b.name));
         (entries, read)
@@ -785,12 +776,60 @@ fn check_symlink_size(size: u64) -> Result<()> {
     Ok(())
 }
 
+/// The most entries that one call of the engine's readdir gives. It looks up each
+/// subvolume in one transaction, which has room for some 1020 (docs/pitfalls.md).
+const READDIR_PIECE: usize = 128;
+
+/// Why readdir was told to stop, at an entry that it then gives again.
+#[derive(Clone, Copy, PartialEq)]
+enum Full {
+    Piece,
+    Room,
+}
+
+/// A directory's entries, read a piece at a time.
 struct Entries {
     pos: u64,
     entries: Vec<Listed>,
-    /// How many bytes they may still take, and whether there were more.
+    /// How many bytes they may take, and how many of those are left.
+    room: u64,
     left: u64,
-    full: bool,
+    /// How many more this piece may have.
+    piece: usize,
+    full: Option<Full>,
+}
+
+impl Entries {
+    fn new(room: u64) -> Self {
+        Entries {
+            // 0 and 1 are `.` and `..`, which readdir's caller adds
+            pos: 2,
+            entries: Vec::new(),
+            room,
+            left: room,
+            piece: READDIR_PIECE,
+            full: None,
+        }
+    }
+
+    /// Calls @readdir, which goes on from the position reached, until it has no more.
+    /// What was found before an error stays.
+    fn read_in_pieces(&mut self, mut readdir: impl FnMut(&mut Self) -> Result<()>) -> Result<()> {
+        loop {
+            let from = self.pos;
+            (self.piece, self.full) = (READDIR_PIECE, None);
+            readdir(self)?;
+            match self.full {
+                None => return Ok(()),
+                Some(Full::Room) => return Err(too_many_names(self.room)),
+                Some(Full::Piece) if self.pos <= from => {
+                    let why = "reading a directory does not get on: the image is damaged";
+                    return Err(Error::new(Class::Read, why));
+                }
+                Some(Full::Piece) => {}
+            }
+        }
+    }
 }
 
 impl dirent::DirEmit for Entries {
@@ -803,6 +842,10 @@ impl dirent::DirEmit for Entries {
     }
 
     fn emit(&mut self, name: &[u8], _pos: u64, _ino: u64, d_type: dirent::DType) -> bool {
+        if self.piece == 0 {
+            self.full = Some(Full::Piece);
+            return false;
+        }
         let listed = Listed {
             name: name.to_vec(),
             // the kind's bits of a mode; a subvolume's fit none
@@ -811,11 +854,12 @@ impl dirent::DirEmit for Entries {
         match self.left.checked_sub(listed.bytes()) {
             Some(left) => {
                 self.left = left;
+                self.piece -= 1;
                 self.entries.push(listed);
             }
-            None => self.full = true,
+            None => self.full = Some(Full::Room),
         }
-        !self.full
+        self.full.is_none()
     }
 }
 
@@ -890,21 +934,94 @@ mod tests {
         std::fs::remove_file(b).unwrap();
     }
 
+    /// @entries, each at its position, as the engine's readdir and dir_emit() give them.
+    fn give(entries: &[(u64, String)], found: &mut Entries) {
+        use bcachefs_kernel::posix::dirent::{DType, DirEmit};
+        let from = found.pos();
+        for (pos, name) in entries.iter().filter(|e| e.0 >= from) {
+            found.set_pos(*pos);
+            if !found.emit(name.as_bytes(), *pos, 0, DType::dir) {
+                return;
+            }
+            found.set_pos(pos + 1);
+        }
+    }
+
+    /// @count entries with gaps between their positions, and their names.
+    fn directory(count: usize) -> (Vec<(u64, String)>, Vec<Vec<u8>>) {
+        let entries = (0..count).map(|i| (2 + 3 * i as u64, format!("{i:04}")));
+        let entries: Vec<_> = entries.collect();
+        let names = entries.iter().map(|e| e.1.clone().into_bytes()).collect();
+        (entries, names)
+    }
+
+    fn names(found: &Entries) -> Vec<Vec<u8>> {
+        found.entries.iter().map(|e| e.name.clone()).collect()
+    }
+
+    #[test]
+    fn a_directory_read_in_pieces_has_each_entry_once() {
+        const P: usize = READDIR_PIECE;
+        for count in [0, 1, P - 1, P, P + 1, 2 * P, 2 * P + 1, 1100] {
+            let (entries, want) = directory(count);
+            let (mut found, mut calls) = (Entries::new(u64::MAX), 0);
+            let read = found.read_in_pieces(|found| {
+                let before = found.entries.len();
+                give(&entries, found);
+                assert!(found.entries.len() - before <= P);
+                calls += 1;
+                Ok(())
+            });
+            assert!(read.is_ok(), "{count}");
+            assert!(names(&found) == want, "{count}");
+            assert_eq!(calls, count.div_ceil(P).max(1), "{count}");
+        }
+    }
+
     #[test]
     fn a_listing_ends_where_its_room_does() {
-        use bcachefs_kernel::posix::dirent::{DType, DirEmit};
-        let mut found = Entries {
-            pos: 2,
-            entries: Vec::new(),
-            left: 2 * (size_of::<Listed>() as u64 + 3),
-            full: false,
-        };
-        let mut emit = |name: &[u8]| found.emit(name, 0, 0, DType::dir);
-        assert!(emit(b"one") && emit(b"two"));
-        assert!(!emit(b"") && !emit(b"six"));
-        assert!(found.full);
-        let names: Vec<_> = found.entries.iter().map(|e| &e.name[..]).collect();
-        assert_eq!(names, [b"one", b"two"]);
+        let (entries, want) = directory(300);
+        for fit in [0, 2, READDIR_PIECE, READDIR_PIECE + 1, 299] {
+            let room = fit as u64 * (size_of::<Listed>() as u64 + 4) + 3;
+            let mut found = Entries::new(room);
+            let read = found.read_in_pieces(|found| {
+                give(&entries, found);
+                Ok(())
+            });
+            assert_eq!(read.unwrap_err().class, Class::TooBig, "{fit}");
+            assert!(names(&found) == want[..fit], "{fit}");
+        }
+    }
+
+    #[test]
+    fn an_error_in_a_later_piece_keeps_what_was_found() {
+        let (entries, want) = directory(300);
+        let mut found = Entries::new(u64::MAX);
+        let read = found.read_in_pieces(|found| {
+            if found.entries.is_empty() {
+                give(&entries, found);
+                return Ok(());
+            }
+            give(&entries[..200], found);
+            Err(Error::new(Class::Read, "a bad node"))
+        });
+        assert_eq!(read.unwrap_err().msg, "a bad node");
+        assert!(names(&found) == want[..200]);
+    }
+
+    #[test]
+    fn a_directory_that_does_not_get_on_is_an_error() {
+        let (entries, _) = directory(300);
+        let mut found = Entries::new(u64::MAX);
+        let read = found.read_in_pieces(|found| {
+            found.pos = 2;
+            give(&entries, found);
+            Ok(())
+        });
+        let e = read.unwrap_err();
+        assert_eq!(e.class, Class::Read);
+        assert!(e.msg.contains("does not get on"), "{}", e.msg);
+        assert_eq!(found.entries.len(), 2 * READDIR_PIECE);
     }
 
     #[test]

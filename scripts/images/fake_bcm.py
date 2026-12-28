@@ -92,6 +92,8 @@ def answer(command, args, secret):
     if row["secret"] and secret != row["secret"].encode():
         return REFUSED, b"", "wrong passphrase"
     code, says = row["code"], row["says"]
+    if command == "list" and args:
+        return 0, row["folders"][args[0]].encode(), ""
     if command == "list":
         return code, row["listing"].encode(), in_short(says + row["says_list"])
     if command == "subvolumes":

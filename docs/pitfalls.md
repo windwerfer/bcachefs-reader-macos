@@ -4,6 +4,10 @@ What broke, or will if nobody knows. Short entries: what, why, what to do. Newes
 
 ## Engine and macOS
 
+- **One transaction of `fs/` looks up some 1020 things, then it is over:** "trans path overflow", and the process sleeps for ever or panics,
+  on a sound disk. `dirent::readdir` looks up every subvolume and snapshot of a folder in one, so `bcm` stops it after 128 entries and calls it again
+  (`read_in_pieces()` in `engine.rs`): it gives the entry that was refused once more. A restart of the transaction in between frees the
+  places, so a folder with 1100 snapshots is sometimes read all the same: one good run proves nothing, test with 3300.
 - **A damaged journal opens without an error, and files are missing.** If the newest flush has a wrong checksum, `fs/` goes
   back to the one before it, and skips what the btree nodes got after that. A disk pulled out while in use leaves the same, and
   that is no damage: a note, exit code 0. `crates/bcm/src/journal.rs` counts the flushes that were left out; two, or a
@@ -111,6 +115,17 @@ apple-oss-distributions.
   the generator runs with it.
 - **The row `unclean` depends on the computer's speed:** the generator kills a format after 0.4 seconds, and
   fails if that had already finished. Record it; a faster computer needs a change in `bcachefs-test-images`.
+
+## Tests started in the background
+
+- **A script started with `&` ignores Ctrl-C, and so does all that it starts:** `scripts/mac-kit/test-check.sh` then reports 20 problems, as the mount is
+  ended by that signal. Start it in the foreground. Met on 2026-12-29.
+
+## Two worktrees, one target folder
+
+- **clippy or a build reports a method that is there as missing:** the worktrees of this repository share `target-reader`, and cargo goes by
+  the times of files. If another worktree built its own `bcm-core` later than yours was last changed, cargo takes that one. `touch` the
+  sources in `crates/` and run it again. Met on 2026-12-29.
 
 ## Testing on Macs
 

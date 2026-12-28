@@ -45,6 +45,12 @@ After **every run** of `bcm` each image file must have the SHA-256 it had before
 is a crash. How often `bcm` was run for each command is recorded too: if a check is left out elsewhere, that
 fails. The number depends on the images, as the killed `format` leaves another number of files each time. Images are unpacked one row at a time and read in blocks.
 
+## Folders full of subvolumes
+
+For `small` and `full`, `bundle.sh` also makes an image of its own, no row and not in the bundle, with 3300 snapshots in one folder and 3300
+subvolumes in another. `check.py crowded` compares `bcm list` of both with the ops file: each name once, in order, exit code 0
+([pitfall](pitfalls.md)). `subvolumes` is not asked there: too slow ([G73](gaps.md)).
+
 ## Entries, inodes and data that do not agree
 
 The generator's profile `trust` proves the checks of `crates/bcm/src/trust.rs` and of a damaged btree node of the inodes
@@ -130,6 +136,6 @@ and the image's hash. It does not compare the modes and times of what was export
 
 ## Adding a row
 
-A row comes from `bcachefs-test-images`, never from here. If it must be refused, or is damaged, it needs a line in
+A row comes from `bcachefs-test-images`, never from here; the one image made here is no row. If it must be refused, or is damaged, it needs a line in
 `REFUSED` or `DAMAGED` in `scripts/images/check.py`; then its lies in `scripts/images/test_check.py`.
 Damage of which every effect is known is better a row of `PLANNED`, with its lines in `scripts/images/expected.tsv`.

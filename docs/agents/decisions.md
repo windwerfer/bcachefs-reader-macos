@@ -2,6 +2,12 @@
 
 The owner's decisions, dated, newest first. An entry is never edited; a new one supersedes it.
 
+## 2026-12-28: the engine runs in a process of its own
+- If the engine crashes or hangs, our program stays usable, starts it again and tells the user: something went wrong, we cannot know what,
+  the disk may be damaged. The user can try again.
+- It must never loop: not on one file, not on one disk, an internal one included.
+- Not built yet. The manager's plan: after the first test on the owner's Mac, and before any of the engine fixes below go.
+
 ## 2026-12-28: we do not repair bcachefs
 - We stay very close to upstream and change its files only where that is absolutely necessary for the engine to run on macOS. A fault
   that Linux has as well is upstream's to fix: reported if it is important, else left.

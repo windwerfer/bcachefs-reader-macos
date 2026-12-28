@@ -32,6 +32,10 @@ Current state only, at most 60 lines. History is in the [devlog](docs/agents/dev
 3. `bcm mount` on macOS 26 with Apple Silicon (G34): push `mount/nfs` again when there is a reason; GitHub had none free on 2026-12-26, twice.
 4. FSKit: step 1 of `docs/mount-fskit.md`, if the owner allows macFUSE there. Then the comparison for the owner.
 
+5. After the first test on the owner's Mac: the engine in a process of its own ([decisions](docs/agents/decisions.md), 2026-12-28). To design first: our program opens the
+   disk read-only once and hands it to the engine's process; what crashed it is not asked for again by itself; after a few crashes of one disk stop and say so; no start by
+   itself when the Mac starts; a slow disk is not a hang. Then `patches/0004` and `0015` to `0022` can go with the next move of the pin; `0023` stays until upstream has a cure.
+
 ## Open questions to the owner
 1. May the FSKit experiment install macFUSE on GitHub's throwaway Mac? Recommended: yes, for the experiment only.
 2. Needed only for tests on the owner's own Macs: the exact macOS version, and access over SSH.

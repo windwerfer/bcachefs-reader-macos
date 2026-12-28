@@ -34,7 +34,8 @@ Current state only, at most 60 lines. History is in the [devlog](docs/agents/dev
 
 5. After the first test on the owner's Mac: the engine in a process of its own ([decisions](docs/agents/decisions.md), 2026-12-28). To design first: our program opens the
    disk read-only once and hands it to the engine's process; what crashed it is not asked for again by itself; after a few crashes of one disk stop and say so; no start by
-   itself when the Mac starts; a slow disk is not a hang. Then `patches/0004` and `0015` to `0022` can go with the next move of the pin; `0023` stays until upstream has a cure.
+   itself when the Mac starts; no time limit of ours: like other file tools it waits until
+   the user stops it, which must always work (the owner, 2026-12-28). Then `patches/0004` and `0015` to `0022` can go with the next move of the pin; `0023` stays until upstream has a cure.
 
 ## Open questions to the owner
 1. May the FSKit experiment install macFUSE on GitHub's throwaway Mac? Recommended: yes, for the experiment only.

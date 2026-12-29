@@ -2,6 +2,11 @@
 
 Only what ran, with command, machine and date.
 
+## Everything on four Macs again (2026-12-29)
+
+GitHub's computers, `ci.yml` run 52413203809 at 26955b5, with the folders read in pieces: every job passed, the engine, the reader and all test images on **macOS 15 and 26,
+each on Intel and on Apple Silicon**, and `bundle.sh full` on Linux with the image of 3300 snapshots.
+
 ## The kit for a Mac (2026-12-29)
 
 GitHub's computers, `mac-kit.yml` run 52405131439 at a93b3a1, **macOS 15.8.3 on Intel and macOS 26.7.3 on Apple Silicon**: the kit was built on a Mac,

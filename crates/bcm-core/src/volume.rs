@@ -36,7 +36,8 @@ fn usable(name: &[u8]) -> Option<String> {
         out.push(c);
     }
     out.truncate(out.trim_end().len());
-    out.contains(|c| !matches!(c, '_' | ' ')).then_some(out)
+    out.contains(|c| !matches!(c, '_' | ' ' | '.'))
+        .then_some(out)
 }
 
 #[cfg(test)]

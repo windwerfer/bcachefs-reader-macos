@@ -2,6 +2,21 @@
 
 Only what ran, with command, machine and date.
 
+## The kit on a real Mac, and Finder by hand (2026-12-29)
+
+The owner's iMac18,3 (Intel i5-7600), macOS 15.8.5, patched with OpenCore Legacy Patcher 2.5.1, System Integrity Protection in a custom configuration: **it counts for
+this Mac only.** The kit of `mac-kit.yml` run 52413203749 (26955b5), without administrator rights:
+
+- **`./check.sh`:** exit 0, 35 steps OK, none failed, 33 s.
+- **`bcm mount` in Terminal,** `sound.img` and `names.img`: a folder copied with `cp -R` equals the original (`diff -r`); `rm` and `touch` are refused with
+  "Read-only file system"; after `umount`, `bcm` ended by itself with exit 0. No `.DS_Store` or `._` names, before Finder had opened it.
+- **A sample attached as a disk** (`hdiutil attach -readonly -nomount`): `show-super`, `list` and `export` of `/dev/rdisk2` exit 0, the export equals that of the file.
+  `show-super` works on `/dev/disk2` too. Such a device belongs to the user, a real disk's does not.
+- **Finder, by the owner, `sound.img` only:** text files open, folders open, `nested` copies to the desktop, deleting and copying in are refused, eject takes the mount away and
+  `bcm` ends by itself. Its name in the sidebar is wrong ([G75](gaps.md)).
+
+**Not proved:** a download with a browser (the kit came by `curl`, without the quarantine mark), a real disk, `names.img` in Finder, Spotlight.
+
 ## Everything on four Macs again (2026-12-29)
 
 GitHub's computers, `ci.yml` run 52413203809 at 26955b5, with the folders read in pieces: every job passed, the engine, the reader and all test images on **macOS 15 and 26,
@@ -14,7 +29,7 @@ unpacked on both without the repository, and its `check.sh` ended with exit 0, 3
 processors: `show-super`, `list`, `cat`, `export` and `mount` of a sound, an oddly named and a damaged sample; a write into the mount was refused, no sample
 changed, no mount was left. The first run of `bcm mount` on Apple Silicon and on macOS 26.
 
-**Not proved:** Finder by hand, a Mac with OpenCore, a real disk.
+**Not proved by this run:** Finder by hand, a Mac with OpenCore, a real disk.
 
 ## Folders full of snapshots (2026-12-28 and 2026-12-29)
 

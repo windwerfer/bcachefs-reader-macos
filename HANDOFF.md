@@ -10,13 +10,13 @@ Current state only, at most 60 lines. History is in the [devlog](docs/agents/dev
   damaged copies on Linux ([works](docs/works.md)). Small points open: G54, G55. Nothing runs in the cloud or on GitHub.
 - `bcachefs-test-images` is public at 9b1699b; `TEST_IMAGES` pins it.
 - `bcm mount`, a read-only mount over NFS, is on `main` since 2026-12-26: it works on macOS 15.8.3 Intel, five runs ([works](docs/works.md)). Goal 3 is still open: the
-  comparison with FSKit, Apple Silicon, Finder by hand.
+  comparison with FSKit, and how it looks in Finder (G75).
 - `fskit-trial` (36d96d3, not pushed): research for FSKit, `docs/mount-fskit.md` there. A module of our own needs a paid Apple account;
   our reader behind macFUSE's module would show roughly what FSKit costs.
 - `rcu-both` is a counter-test, not for `main`.
 
-- **The owner tests on their own Mac with the kit** of `mac-kit.yml` run 52413203749 (26955b5, kept until 2027-01-12): it passed on macOS 15.8.3 Intel; GitHub had no Apple Silicon Mac for it, where
-  the kit of a93b3a1 had passed. They send back `bcm-result-*.txt` and what they saw in Finder.
+- **The owner's test on their own Mac passed** on 2026-12-29, Finder by hand included ([works](docs/works.md)); found: G75 (in Finder it looks like a server named `<`) to G78.
+  That Mac's Claude session, `realMac`, runs tests for us; files go to it through the exchange server, folder `files/macosbcachefs` (`../bcachefs-shared/file-exchange.md`).
 - The snapshot fix (G72) is on `main` alone, taken from `second-look`; what else is in that branch had no review, and there G74 reaches `list -R` and `export` too.
 
 ## Exact next step
@@ -45,4 +45,3 @@ Current state only, at most 60 lines. History is in the [devlog](docs/agents/dev
 
 ## Open questions to the owner
 1. May the FSKit experiment install macFUSE on GitHub's throwaway Mac? Recommended: yes, for the experiment only.
-2. Needed only for tests on the owner's own Macs: the exact macOS version, and access over SSH.

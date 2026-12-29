@@ -103,3 +103,4 @@ One short entry per finished piece of work, append-only, oldest first.
   with stand-ins, also in bash 3.2; then the kit was built on GitHub and passed on two Macs ([works](../works.md)).
 - 2026-12-29: `bcm` reads a folder in pieces, so one full of snapshots no longer hangs it ([G72](../gaps.md), [works](../works.md)), with unit tests and
   an image of 3300 in `bundle.sh`. Found on the way: [G73, G74](../gaps.md).
+- 2026-12-29, goal 2 and 3: the owner tried the kit on their own Mac: all steps passed, and `bcm mount` works in Finder ([works](../works.md)). Found: [G75 to G78](../gaps.md).

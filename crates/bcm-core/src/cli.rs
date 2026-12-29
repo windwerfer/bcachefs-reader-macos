@@ -71,10 +71,9 @@ verified, gives an input/output error, and so does the end of a folder that
 may not be all; stderr names them by their numbers. A symlink to a path of more than
 1023 bytes, which macOS would cut, cannot be read: it is named too, exit code 7. Without
 folder it prints the command that mounts it, and ends once that is unmounted: unmount it
-before Ctrl-C. Finder shows the drive as "
-    < ". With --finder-name:
-Shows the drive with a proper name in Finder. Other user accounts on this computer may then
-be able to read its files while it is plugged in.
+before Ctrl-C. Finder shows the drive as \"<\". --finder-name: Shows the drive with a proper
+name in Finder. Other user accounts on this computer may then be able to read its files
+while it is plugged in.
 
 An encrypted filesystem's passphrase is asked for on the console, or read as one
 line from a pipe or file on stdin; --passphrase-file reads it from the first line of

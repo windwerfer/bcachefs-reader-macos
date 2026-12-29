@@ -129,7 +129,7 @@ mod tests {
         for (local, remote, [protocol, uid, pid]) in sockets {
             let mut ends = [0; 104];
             let mut socket = [0; 104];
-            let mut put = |to: &mut [u8], at: usize, what: &[u8]| {
+            let put = |to: &mut [u8], at: usize, what: &[u8]| {
                 to[at..at + what.len()].copy_from_slice(what);
             };
             put(&mut ends, 0, &104_u32.to_le_bytes());

@@ -346,11 +346,13 @@ fn connection(stream: &impl Stream, events: &SyncSender<Event>, first: Duration)
 pub struct Held(OwnedFd);
 
 /// Waits until the other end of its stdin is closed, then unmounts $1 at $2 with $4, as
-/// long as $3 lists it there with nothing mounted over it. Its stdout is the port, and
-/// so is that of what it starts.
+/// long as $3 lists it there with nothing mounted over it. If $3 fails it may still be
+/// there. Its stdout is the port, and so is that of what it starts.
 const HOLD: &str = r#"
 read -r _
-while lines=$("$3" | grep -F -- " on $2 ("); do
+while :; do
+  table=$("$3") || { sleep 1; continue; }
+  lines=$(printf '%s\n' "$table" | grep -F -- " on $2 (")
   case "$lines" in
     *"$1 on $2 ("*) ;;
     *) exit ;;
@@ -627,6 +629,11 @@ mod tests {
         thread::sleep(Duration::from_millis(1500));
         assert!(taken());
         // umount would take what is mounted over it
+        assert_eq!(mac.unmounted(), "");
+        // nor is it gone because mount fails
+        std::fs::remove_file(mac.0.join("table")).unwrap();
+        thread::sleep(Duration::from_millis(1500));
+        assert!(taken());
         assert_eq!(mac.unmounted(), "");
         mac.now(&[ROOT, OURS].concat());
         within_seconds("the port is still taken", || !taken());

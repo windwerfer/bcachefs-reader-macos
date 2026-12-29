@@ -526,12 +526,13 @@ fn say(what: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::door::MAX_CONNECTIONS;
     use crate::ended;
+    use crate::nfs::MAX_CALL;
     use crate::test_tree::TestTree;
     use bcm_core::rpc::{Reader, Writer, read_message, write_message};
     use std::os::unix::net::UnixStream;
     use std::os::unix::process::ExitStatusExt;
-    use std::sync::mpsc::sync_channel;
 
     /// Ends the server if its client fails: the test would wait for ever.
     struct Panicking(SyncSender<Event>);

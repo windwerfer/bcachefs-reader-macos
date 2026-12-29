@@ -15,6 +15,10 @@ Current state only, at most 60 lines. History is in the [devlog](docs/agents/dev
   our reader behind macFUSE's module would show roughly what FSKit costs.
 - `rcu-both` is a counter-test, not for `main`.
 
+- **The owner tests on their own Mac with the kit** of `mac-kit.yml` run 52413203749 (26955b5, kept until 2027-01-12): it passed on macOS 15.8.3 Intel; GitHub had no Apple Silicon Mac for it, where
+  the kit of a93b3a1 had passed. They send back `bcm-result-*.txt` and what they saw in Finder.
+- The snapshot fix (G72) is on `main` alone, taken from `second-look`; what else is in that branch had no review, and there G74 reaches `list -R` and `export` too.
+
 ## Exact next step
 0. Branch `second-look` (its newest commit, worktree `/var/tmp/macbcachefs/journal/wt`), after `winbcachefs`'s review of its reader (`/var/tmp/join/review2.md`): a truncate that was
    cut off is no damage, a wrong count is judged when all files are read, a subvolume without a folder is named. Cloud job 28 at 80187a1: all green but one test, corrected since and not run again. Then apply
@@ -28,7 +32,7 @@ Current state only, at most 60 lines. History is in the [devlog](docs/agents/dev
    - data past a file's end that no logged operation explains is damage, exit 6; reserved or unwritten space there is sound;
    - a missing disk is exit 6 in every command, with the words that files may be missing or older; no file is called damaged for it (changes G24).
    None of these rules is built. What a worker found by reading: `/var/tmp/macbcachefs/tmp/second-look/notes-rules.md`.
-   Also in that branch: a folder with more than about 1020 snapshots is read in pieces (G72), with a test on an image; first see it hang.
+   Before that branch is merged: G74, which its search for unreached subvolumes brings into `list -R` and `export`.
 1. After the next push of code: look whether macOS 15 on Apple Silicon got a computer; at 7cd27b4 and 8d4a6e8 (2026-12-28) it did not, the other three passed.
 2. Later, once `winbcachefs` has merged its `torn-write`: its check of each bit of a damaged journal header (G28), with its origin named.
 3. `bcm mount` on macOS 26 with Apple Silicon (G34): push `mount/nfs` again when there is a reason; GitHub had none free on 2026-12-26, twice.

@@ -7,8 +7,8 @@
 # Works with macOS's own bash 3.2 and python3.
 # usage: scripts/mount-trial.sh DIR
 #        DIR: the folder with bundle/ and large.img.gz
-#        (OTHER_USER: a command that runs another as another local user, to see that this one is refused. Unset, that is
-#        not tried: to become another user takes rights that this script does not ask for)
+#        OTHER_USER: a command that runs another as another local user, to see that this one is refused. Unset, that is
+#        not tried, which counts as a failure: to become another user takes rights that this script does not ask for
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 [[ $# -eq 1 && "$1" != -* ]] || { echo "usage: scripts/mount-trial.sh DIR" >&2; exit 2; }
@@ -32,6 +32,7 @@ mkdir "$AT"
 : > "$RESULTS"
 SERVER='' # the last server's process
 FIRST=''  # one before it that still runs
+RELAY=''  # a door without a guard
 FAILED=0
 WAY=private # or named: with --finder-name
 ATTACK=$ROOT/scripts/mount-attack.py
@@ -41,6 +42,7 @@ is_mounted() { mount | grep -qF " on $(cd "$WORK" && pwd -P)/at ("; }
 # Nothing stays mounted, and no server runs on, however this ends.
 clean_up() {
   [[ -z "$FIRST" ]] || kill -KILL "$FIRST" 2> /dev/null || true
+  [[ -z "$RELAY" ]] || kill "$RELAY" 2> /dev/null || true
   [[ -z "$SERVER" ]] || kill -CONT "$SERVER" 2> /dev/null || true # it may be stopped
   [[ -z "$SERVER" ]] || kill -TERM "$SERVER" 2> /dev/null || true
   if is_mounted; then
@@ -335,6 +337,14 @@ public_port() {
     fail "the end of another mount ended the server: $(tail -n 3 "$LOG")"
   fi
   as_other mkdir "$theirs/at" || fail "the other user has no folder, so its mount is NOT TRIED"
+  # That it may mount there at all: at a port where nobody listens it gets as far as the connection
+  as_other /sbin/mount_nfs -o "vers=3,ro,nosuid,nodev,retrycnt=0,proto=tcp4,localhost,port=1,mountport=1" "$source" \
+    "$theirs/at" > "$WORK/out" 2>&1 || true
+  if grep -qi 'connection refused' "$WORK/out"; then
+    pass "another user can mount in its own folder"
+  else
+    fail "another user gets to no server with a mount, so the next line shows nothing: $(cat "$WORK/out")"
+  fi
   if as_other /sbin/mount_nfs -o "$options" "$source" "$theirs/at" > "$WORK/out" 2>&1; then
     status=0
     as_other ls -la "$theirs/at" >> "$WORK/out" 2>&1 || status=$?
@@ -353,12 +363,12 @@ public_port() {
   before=$SECONDS
   measured "read all of it in a crowd" tar -cf - -C "$AT" .
   [[ $((SECONDS - before)) -lt 30 ]] || fail "a crowd at the port holds its own user up"
+  kill -0 "$crowd" 2> /dev/null || fail "the crowd was gone before all was read, so this shows nothing"
   # A new connection has to wait among them: a mount, or the word that it was unmounted
   before=$SECONDS status=0
   within 60 /sbin/mount_nfs -o "$options" "$source" "$again" 2> /dev/null || status=$?
   say "note: a new mount in the crowd: exit code $status after $((SECONDS - before)) s"
   [[ $status -ne 0 ]] || within 60 umount "$again" || fail "umount in the crowd: exit code $?"
-  kill -0 "$crowd" 2> /dev/null || fail "the crowd was gone before all was read, so this shows nothing"
   wait "$crowd" || true
   if [[ "$(sed -n 's/^made //p' "$WORK/crowd")" -ge 50 ]]; then
     pass "a crowd at the port: $(tail -n 1 "$WORK/crowd") connections"
@@ -455,7 +465,7 @@ trees() {
               fail "NOT TRIED as another user, who does not even get to $WORK"
             fi
           else
-            say "note: not tried as another user: no OTHER_USER"
+            fail "NOT TRIED as another user: no OTHER_USER"
           fi
 
           # Ctrl-C while a file is open
@@ -555,15 +565,21 @@ endings() {
 cp "$ATTACK" "$WORK/attack.py" # where the other user can read it
 chmod 644 "$WORK/attack.py"
 
-echo "== the calls of an attack are right ones"
-row attack smoke
-if serve "$IMAGE"; then
-  # at a socket of its own user they get answers; the last one ends the server
-  source=$(sed -n "s/^.* '<\(.*\)' 'FOLDER'$/\1/p" "$LOG")
-  socket=${source%>:/*} path=/${source#*>:/}
-  handle=$("$PYTHON" -I "$ATTACK" handle "$socket" "$path" "$(id -u)" || true)
-  try "the calls were made" "$PYTHON" -I "$ATTACK" calls "$socket" "$path" "$(id -u)" "$handle"
-  cat > "$WORK/want" << 'EOF'
+echo "== the calls of an attack are right ones: where no door keeps them out they succeed"
+# unguarded WHO ADDRESS PATH [COMMAND...]: the attack at ADDRESS gets the root's handle and every answer that it should;
+# COMMAND... runs it as WHO
+unguarded() {
+  local who=$1 address=$2 path=$3 handle
+  shift 3
+  handle=$(within 60 ${1+"$@"} "$PYTHON" -I "$WORK/attack.py" handle "$address" "$path" "$(id -u)" || true)
+  try "the calls of $who were made" ${1+"$@"} "$PYTHON" -I "$WORK/attack.py" calls "$address" "$path" "$(id -u)" "${handle:-00}"
+  if cmp "$WORK/want" "$WORK/out"; then
+    pass "each call of $who got the answer it should where no door keeps it out"
+  else
+    fail "the calls of $who are wrong, so a refused one shows nothing"
+  fi
+}
+cat > "$WORK/want" << 'EOF'
 null: answer 0 0
 mount: answer 0 0 0
 mount as root: answer 0 0 0
@@ -576,9 +592,31 @@ no handle: answer 0 0 10001
 unmount: answer 0 0
 unmount as root: answer 0 0
 EOF
-  if cmp "$WORK/want" "$WORK/out"; then pass "each got the answer it should"; else fail "the calls of the attack are wrong"; fi
-  ended "an unmount at the socket ends it" 30
-fi
+chmod 755 "$WORK" # for the other user
+row attack smoke
+# The last call ends the server, so each has its own
+for who in own other; do
+  serve "$IMAGE" || continue
+  source=$(sed -n "s/^.* '<\(.*\)' 'FOLDER'$/\1/p" "$LOG")
+  socket=${source%>:/*} path=/${source#*>:/}
+  if [[ $who = own ]]; then
+    unguarded "its own user" "$socket" "$path"
+  elif [[ -z "${OTHER_USER:-}" ]]; then
+    fail "NOT TRIED as another user: no OTHER_USER"
+    kill -TERM "$SERVER" 2> /dev/null || true
+  else
+    # The other one does not reach the socket: a port that leads there
+    "$PYTHON" -I "$WORK/attack.py" relay "$socket" 60 > "$WORK/relay" 2>&1 &
+    RELAY=$!
+    for ((n = 0; n < 100; n++)); do ! grep -q '^port ' "$WORK/relay" || break; sleep 0.1; done
+    # shellcheck disable=SC2086 # a command and its arguments
+    unguarded "another user" "$(sed -n 's/^port //p' "$WORK/relay")" "$path" $OTHER_USER
+    kill "$RELAY" 2> /dev/null || true
+    wait "$RELAY" 2> /dev/null || true
+    RELAY=''
+  fi
+  ended "an unmount at the socket, or SIGTERM, ends it" 30
+done
 unchanged "the calls"
 
 for WAY in private named; do

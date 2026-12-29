@@ -655,6 +655,8 @@ mod tests {
         let (guard, port) = mac.guard();
         guard.dismiss();
         assert_eq!(mac.unmounted(), "");
-        assert!(TcpListener::bind(port).is_ok());
+        // a program that another test is just starting has a copy of the port until it runs
+        let free = || TcpListener::bind(port).is_ok();
+        within_seconds("the port is still taken", free);
     }
 }

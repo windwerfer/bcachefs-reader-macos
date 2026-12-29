@@ -2,6 +2,16 @@
 
 The owner's decisions, dated, newest first. An entry is never edited; a new one supersedes it.
 
+## 2026-12-29: how a mount looks in Finder, and as light as possible
+- We change the Mac as little as we can. A limit that comes from that is accepted, if it only concerns the looks.
+- One entry in Finder's sidebar for each drive, so that each can be ejected by itself: "bcachefs", then "bcachefs 2". In it one folder for each
+  partition, with the partition's name. That one more click is needed is fine.
+- Other accounts of the Mac must not be able to read the files through a mount. (The administrator can read a disk anyway.)
+- The safe way is the default, and the files come before a nice name. If a connection that allows the name cannot be shown to keep other accounts
+  out, the private socket stays, with its "<", and the name becomes a setting, off by default. Its words: "Shows the drive with a proper name in
+  Finder. Other user accounts on this computer may then be able to read its files while it is plugged in."
+- The experiment for FSKit may install macFUSE on GitHub's throwaway Macs, not on the owner's.
+
 ## 2026-12-29: files that cannot be checked are copied, and it is said once
 - A file that reads well, but whose part of the index is damaged, is copied under its own name. At the end stands once: "Part of the disk's
   index is damaged. 312 files were copied that could not be checked."

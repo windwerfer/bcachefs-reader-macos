@@ -17,6 +17,9 @@ Current state only, at most 60 lines. History is in the [devlog](docs/agents/dev
 
 - **The owner's test on their own Mac passed** on 2026-12-29, Finder by hand included ([works](docs/works.md)); found: G75 (in Finder it looks like a server named `<`) to G78.
   That Mac's Claude session, `realMac`, runs tests for us; files go to it through the exchange server, folder `files/macosbcachefs` (`../bcachefs-shared/file-exchange.md`).
+- **Branch `finder-name`** (a9efcc9, not pushed, worktree `/var/tmp/macbcachefs/finder/wt`), for G75: `<SOCKET>:/NAME` by default, and `--finder-name` over TCP ("bcachefs" in the sidebar).
+  Never compiled when it was committed; the log of its first tests is `/var/tmp/macbcachefs/finder/work/t1.log`. A secret in the file handle protects nothing over TCP: `nfsstat -m -v` shows
+  the root handle to every account. Next: compile, `test-reader.sh`, `lint.sh`, the attacks of a second account on GitHub's Macs (push as `mount/...`), a review, then `main`.
 - The snapshot fix (G72) is on `main` alone, taken from `second-look`; what else is in that branch had no review, and there G74 reaches `list -R` and `export` too.
 
 ## Exact next step
@@ -36,7 +39,7 @@ Current state only, at most 60 lines. History is in the [devlog](docs/agents/dev
 1. Done: at 26955b5 all four Macs passed, macOS 15 on Apple Silicon too ([works](docs/works.md)).
 2. Later, once `winbcachefs` has merged its `torn-write`: its check of each bit of a damaged journal header (G28), with its origin named.
 3. `bcm mount` on macOS 26 with Apple Silicon (G34): push `mount/nfs` again when there is a reason; GitHub had none free on 2026-12-26, twice.
-4. FSKit: step 1 of `docs/mount-fskit.md`, if the owner allows macFUSE there. Then the comparison for the owner.
+4. FSKit: step 1 of `docs/mount-fskit.md`. Then the comparison for the owner.
 
 5. After the first test on the owner's Mac: the engine in a process of its own ([decisions](docs/agents/decisions.md), 2026-12-28). To design first: our program opens the
    disk read-only once and hands it to the engine's process; what crashed it is not asked for again by itself; after a few crashes of one disk stop and say so; no start by
@@ -44,4 +47,4 @@ Current state only, at most 60 lines. History is in the [devlog](docs/agents/dev
    the user stops it, which must always work (the owner, 2026-12-28). Then `patches/0004` and `0015` to `0022` can go with the next move of the pin; `0023` stays until upstream has a cure.
 
 ## Open questions to the owner
-1. May the FSKit experiment install macFUSE on GitHub's throwaway Mac? Recommended: yes, for the experiment only.
+None. (macFUSE on GitHub's throwaway Macs was allowed on 2026-12-29, [decisions](docs/agents/decisions.md).)

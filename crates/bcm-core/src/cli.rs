@@ -21,7 +21,8 @@ Reads a bcachefs image file, read-only.
   bcm subvolumes <image>              every subvolume and snapshot: ID, flags,
                                       the subvolume it was made from, the one
                                       it lives in, and its path
-  bcm mount <image> [folder]          the image as a read-only folder of this Mac, until
+  bcm mount [--finder-name] <image> [folder]
+                                      the image as a read-only folder of this Mac, until
                                       Ctrl-C or until it is ejected
   bcm version
 
@@ -70,7 +71,10 @@ verified, gives an input/output error, and so does the end of a folder that
 may not be all; stderr names them by their numbers. A symlink to a path of more than
 1023 bytes, which macOS would cut, cannot be read: it is named too, exit code 7. Without
 folder it prints the command that mounts it, and ends once that is unmounted: unmount it
-before Ctrl-C.
+before Ctrl-C. Finder shows the drive as "
+    < ". With --finder-name:
+Shows the drive with a proper name in Finder. Other user accounts on this computer may then
+be able to read its files while it is plugged in.
 
 An encrypted filesystem's passphrase is asked for on the console, or read as one
 line from a pipe or file on stdin; --passphrase-file reads it from the first line of
@@ -99,6 +103,16 @@ pub struct Source {
     /// One path, or every member's, joined as in PATH.
     pub image: PathBuf,
     pub passphrase_file: Option<PathBuf>,
+}
+
+/// How the server of a mount is reached, and so what Finder shows.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Way {
+    /// A socket that no other user can reach. Finder shows "<".
+    #[default]
+    Private,
+    /// A port of this Mac. Finder shows a name.
+    Named,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -130,6 +144,7 @@ pub enum Command {
     Mount {
         source: Source,
         folder: Option<PathBuf>,
+        way: Way,
     },
     Version,
     Help,
@@ -168,6 +183,7 @@ pub fn parse(args: &[OsString]) -> Result<Command> {
         "show-super" | "list" | "cat" | "export" | "subvolumes" | "mount"
     );
     let (mut recursive, mut rescue, mut all) = (false, false, false);
+    let mut way = Way::default();
     let (mut max_output, mut passphrase_file) = (DEFAULT_MAX_OUTPUT, None);
     let mut args = rest.iter();
     let mut rest: Vec<&OsString> = Vec::new();
@@ -176,6 +192,7 @@ pub fn parse(args: &[OsString]) -> Result<Command> {
             Some("-R" | "--recursive") if cmd == "list" => recursive = true,
             Some("--rescue") if cmd == "export" => rescue = true,
             Some("--all") if cmd == "export" => all = true,
+            Some("--finder-name") if cmd == "mount" => way = Way::Named,
             Some("--no-limit") if limited => max_output = u64::MAX,
             Some("--max-output") if limited => {
                 let v = args.next().and_then(|v| v.to_str());
@@ -199,6 +216,12 @@ pub fn parse(args: &[OsString]) -> Result<Command> {
         ));
     }
     let n = rest.len();
+    if way == Way::Named && n == 1 {
+        return Err(usage(
+            "--finder-name needs a folder: the command that mount prints without one is for the \
+             private way",
+        ));
+    }
     let source = || Source {
         image: PathBuf::from(rest[0]),
         passphrase_file: passphrase_file.clone(),
@@ -228,6 +251,7 @@ pub fn parse(args: &[OsString]) -> Result<Command> {
         ("mount", 1 | 2) => Ok(Command::Mount {
             source: source(),
             folder: rest.get(1).map(PathBuf::from),
+            way,
         }),
         ("version" | "--version", 0) => Ok(Command::Version),
         ("help" | "--help" | "-h", _) => Ok(Command::Help),
@@ -332,13 +356,23 @@ mod tests {
                 ..
             })
         ));
-        for (a, folder) in [
-            (&["mount", "a.img"][..], None),
-            (&["mount", "a.img", "at"][..], Some("at".into())),
+        let at = || Some("at".into());
+        for (a, folder, way) in [
+            (&["mount", "a.img"][..], None, Way::Private),
+            (&["mount", "a.img", "at"], at(), Way::Private),
+            (&["mount", "--finder-name", "a.img", "at"], at(), Way::Named),
+            (&["mount", "a.img", "at", "--finder-name"], at(), Way::Named),
         ] {
             let source = image("a.img");
-            assert_eq!(parsed(a), Ok(Command::Mount { source, folder }));
+            let want = Command::Mount {
+                source,
+                folder,
+                way,
+            };
+            assert_eq!(parsed(a), Ok(want));
         }
+        let by_hand = parsed(&["mount", "--finder-name", "a.img"]).unwrap_err();
+        assert!(by_hand.msg.starts_with("--finder-name needs a folder"));
         let alone = parsed(&["export", "--all", "a.img", "out"]).unwrap_err();
         assert_eq!(alone.class, Class::Usage);
         assert!(alone.msg.starts_with("--all needs --rescue: "));
@@ -407,6 +441,7 @@ mod tests {
             &["show-super"],
             &["list", "-x", "a.img"],
             &["cat", "-R", "a.img", "p"],
+            &["list", "--finder-name", "a.img"],
             &["cat", "--rescue", "a.img", "p"],
             &["cat", "--all", "a.img", "p"],
             &["cat", "a.img", "a/../b"],

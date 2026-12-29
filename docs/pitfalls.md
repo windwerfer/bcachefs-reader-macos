@@ -77,6 +77,16 @@ apple-oss-distributions.
 - **A forced unmount tells the server nothing:** no UMNT call, only the connection closes. `bcm mount` looks into the output of `mount`. It
   unmounts by the name of its socket, never by the folder, where something else may be mounted by then: `umount` looks for a name in
   the list of mounts first (`umount.c` in diskdev_cmds).
+- **macOS tells every user the handle of a mount's root:** `NFS_MOUNTINFO` (`nfs_vfsops.c`) has no check of who asks, and `nfs_mountinfo_assemble()`
+  writes `nm_fh`; `nfsstat -m -v` prints it. So a secret in the handles protects nothing where strangers can connect. From the source, not tried.
+- **Every NFS mount connects as root, whoever mounts:** the kernel does it on a thread of its own (`nfs_mount_connect()`), also the MNT call. So
+  user 0 at the other end of a TCP connection proves nothing, and a server that believes an UMNT ends for a stranger's. But a socket the kernel made
+  has the process number 0 for ever (`sock_socket_common()` in `kpi_socket.c`), and its calls name the true user. From the source, not tried.
+- **`localhost` can be `::1`:** the option `localhost` of `mount_nfs` looks that name up. A server only on 127.0.0.1 leaves `::1` at the same port to
+  anybody, who would get the mount. `proto=tcp4` keeps to IPv4.
+- **The source of a mount over TCP is not unique:** after a forced unmount the same disk mounted at the same folder has the same one, and an old
+  server would unmount it. So the port is a part of ours. Another user can still mount something under our name: `mount.rs` goes by the folder too.
+- **`umount` asks the DNS for HOST only with `-h`** (`umountfs()` in `umount.c`), and `mount_nfs` with `localhost` never. From the source, not tried.
 - **It takes "bad cookie" for the end of a folder,** without an error: `nfs_vnop_readdir()` sets the end and drops `NFSERR_BAD_COOKIE`. So
   `nfs.rs` answers with an I/O error if a folder's names changed between two parts of a listing, though RFC 1813 has the other. From the
   source, not tried.

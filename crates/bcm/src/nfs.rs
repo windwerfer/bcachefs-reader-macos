@@ -116,6 +116,17 @@ pub struct Owner {
     pub gid: u32,
 }
 
+/// What root gets besides the owner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Root {
+    /// Everything: nobody but the kernel and root itself can be behind such a call.
+    All,
+    /// Only that the mount is there and what its root is like, which the kernel asks for
+    /// itself. Any user can have the kernel connect to a port, by a mount of their own; what
+    /// a service of root read through that one would stay in its cache.
+    Attributes,
+}
+
 /// Stands for an entry that is in the image but leads to nothing that can be trusted.
 /// Were its look-up refused, macOS's `ls`, `find` and `cp -R` would leave it out without
 /// a word (docs/pitfalls.md).
@@ -174,6 +185,9 @@ pub struct Server<'a, 'e> {
     img: &'a dyn Tree,
     report: &'a mut Report<'e>,
     owner: Owner,
+    root: Root,
+    /// The one path that can be mounted.
+    path: String,
     /// In every handle: one of another server, or an invented one, is none.
     secret: [u8; 16],
     /// Whether the image is known to be damaged: then more counts against a file.
@@ -192,13 +206,15 @@ pub struct Server<'a, 'e> {
     inodes: HashMap<SubvolInum, InodeUnpacked>,
     listings: VecDeque<(SubvolInum, Rc<Listing>)>,
     pieces: VecDeque<(SubvolInum, u64, Rc<Vec<u8>>)>,
-    unmounted: bool,
+    unmounts: usize,
 }
 
 impl<'a, 'e> Server<'a, 'e> {
     pub fn new(
         img: &'a dyn Tree,
         owner: Owner,
+        root: Root,
+        path: String,
         secret: [u8; 16],
         report: &'a mut Report<'e>,
     ) -> Self {
@@ -206,6 +222,8 @@ impl<'a, 'e> Server<'a, 'e> {
             img,
             report,
             owner,
+            root,
+            path,
             secret,
             damaged: false,
             good: HashSet::new(),
@@ -217,13 +235,13 @@ impl<'a, 'e> Server<'a, 'e> {
             inodes: HashMap::new(),
             listings: VecDeque::new(),
             pieces: VecDeque::new(),
-            unmounted: false,
+            unmounts: 0,
         }
     }
 
-    /// Whether the client said that it unmounted.
-    pub fn unmounted(&self) -> bool {
-        self.unmounted
+    /// How often a client said that it unmounted.
+    pub fn unmounts(&self) -> usize {
+        self.unmounts
     }
 
     /// The answer to the message @call; None if it is no call and the connection is
@@ -249,20 +267,29 @@ impl<'a, 'e> Server<'a, 'e> {
             .is_some_and(|uid| uid == self.owner.uid || uid == 0)
     }
 
-    /// The MOUNT protocol: the one path that can be mounted is `/`.
+    /// The same for a procedure of NFS: see Root.
+    fn allowed_nfs(&self, call: &Call<'_>) -> bool {
+        // GETATTR, FSSTAT, FSINFO, PATHCONF
+        let harmless = matches!(call.procedure, 1 | 18..=20);
+        let owner = call.uid == Some(self.owner.uid);
+        self.allowed(call) && (owner || harmless || self.root == Root::All)
+    }
+
+    /// The MOUNT protocol.
     fn mount(&mut self, call: &Call<'_>) -> Result<Writer, Refusal> {
         let (mut args, mut out) = (call.args, Writer::default());
         match call.procedure {
             // macOS says version 1 for it, whatever it mounted with
             0 | 3 | 4 if call.version <= VERSION => {
-                self.unmounted |= call.procedure != 0 && self.allowed(call);
+                let unmount = call.procedure != 0 && self.allowed(call);
+                self.unmounts += usize::from(unmount);
             }
             _ if call.version != VERSION => return Err(Refusal::Version(VERSION)),
             1 => {
                 let path = args.opaque(MAX_PATH).ok_or(Refusal::Garbage)?;
                 let status = match path {
                     _ if !self.allowed(call) => Some(Status::Access),
-                    b"/" => None,
+                    p if p == self.path.as_bytes() => None,
                     _ => Some(Status::NoEntry),
                 };
                 out.u32(status.map_or(0, |s| s as u32));
@@ -290,7 +317,7 @@ impl<'a, 'e> Server<'a, 'e> {
         let write = WRITES.iter().find(|w| w.0 == n);
         let absent = write.map_or(usize::from(n != 1), |w| w.1);
         let result: Answer<Writer> = match write {
-            _ if !self.allowed(call) => Err(Status::Access.into()),
+            _ if !self.allowed_nfs(call) => Err(Status::Access.into()),
             Some(_) => Err(Status::ReadOnly.into()),
             None => self.read_only(n, call.args),
         };
@@ -941,6 +968,7 @@ mod tests {
 
     const SECRET: [u8; 16] = [7; 16];
     const UID: u32 = 501;
+    const PATH: &str = "/Photos 2024";
 
     /// A client that speaks to a server without a socket between them.
     struct Client<'a, 'e> {
@@ -954,7 +982,7 @@ mod tests {
     fn served(img: &TestTree, test: impl FnOnce(&mut Client<'_, '_>)) -> (i32, String) {
         ended(|report| {
             let owner = Owner { uid: UID, gid: 20 };
-            let server = Server::new(img, owner, SECRET, report);
+            let server = Server::new(img, owner, Root::All, PATH.into(), SECRET, report);
             let uid = Some(UID);
             test(&mut Client {
                 server,
@@ -1072,7 +1100,7 @@ mod tests {
         }
 
         fn root(&mut self) -> Vec<u8> {
-            self.mounted(b"/").unwrap()
+            self.mounted(PATH.as_bytes()).unwrap()
         }
 
         /// The handle of @path.
@@ -1156,18 +1184,53 @@ mod tests {
             assert_eq!(c.mounted(b"/d"), Err(Status::NoEntry as u32));
             for uid in [Some(502), None] {
                 c.uid = uid;
-                assert_eq!(c.mounted(b"/"), Err(Status::Access as u32));
+                assert_eq!(c.mounted(PATH.as_bytes()), Err(Status::Access as u32));
                 assert!((1..=21).all(|n| c.no(n, &[Bytes(&root)]) == Status::Access as u32));
                 // not its mount to end
                 c.call((MOUNT_PROGRAM, 1, 3), &written(&[Bytes(b"/")]));
-                assert!(!c.server.unmounted());
+                assert_eq!(c.server.unmounts(), 0);
             }
             c.uid = Some(0);
             assert_eq!(c.root(), root);
             c.call((MOUNT_PROGRAM, 1, 3), &written(&[Bytes(b"/")]));
-            assert!(c.server.unmounted());
+            assert_eq!(c.server.unmounts(), 1);
         });
         assert_eq!((code, said.as_str()), (0, ""));
+    }
+
+    #[test]
+    fn root_gets_no_names_and_no_contents_where_others_can_connect() {
+        served(&tree(), |c| {
+            c.server.root = Root::Attributes;
+            let (root, f) = (c.root(), c.at("d/f"));
+            c.uid = Some(0);
+            assert_eq!(c.root(), root);
+            for n in 1..=21 {
+                let args = [Bytes(&f), Long(0), Long(0), N(4096), N(4096)];
+                let refused = c.call((PROGRAM, 3, n), &written(&args)).1;
+                let refused = refused.starts_with(&written(&[N(Status::Access as u32)]));
+                assert_eq!(refused, !matches!(n, 1 | 18..=20), "procedure {n}");
+            }
+            c.uid = Some(UID);
+            c.read(&f, 0, 5);
+        });
+    }
+
+    #[test]
+    fn a_nearly_right_handle_is_none() {
+        served(&tree(), |c| {
+            let root = c.root();
+            for byte in 0..SECRET.len() {
+                for bit in 0..8 {
+                    let mut handle = root.clone();
+                    handle[byte] ^= 1 << bit;
+                    assert_eq!(c.no(1, &[Bytes(&handle)]), Status::BadHandle as u32);
+                }
+            }
+            for handle in [&b""[..], &root[..15], &root[..16], &root[16..]] {
+                assert_eq!(c.no(1, &[Bytes(handle)]), Status::BadHandle as u32);
+            }
+        });
     }
 
     #[test]

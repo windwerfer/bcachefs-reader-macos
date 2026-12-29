@@ -51,7 +51,7 @@ use std::cell::OnceCell;
 use std::ffi::CString;
 use std::ops::{ControlFlow, Range, RangeInclusive};
 use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Once;
 
 /// The most one read asks for: as upstream's tools.
@@ -225,6 +225,25 @@ impl Image {
     fn noted<T>(&self, r: T) -> T {
         self.watch.poll(&self.fs);
         r
+    }
+
+    /// What the filesystem is called: empty if it has no label.
+    pub fn label(&self) -> Vec<u8> {
+        let fs = self.fs();
+        let lock = fs.sb_lock();
+        let mut members = fs.online_members();
+        let label = members.find_map(|ca| {
+            let sb = fs.dev_sb(&lock, &ca)?;
+            Some(sb.sb().label().to_vec())
+        });
+        label.unwrap_or_default()
+    }
+
+    /// The first of the paths that @image joins (see devices()).
+    pub fn first_path(image: &Path) -> PathBuf {
+        let first = || std::env::split_paths(image).find(|p| !p.as_os_str().is_empty());
+        let joined = (!image.exists()).then(first).flatten();
+        joined.unwrap_or_else(|| image.to_owned())
     }
 
     /// The superblock, as upstream's show-super prints it above the member

@@ -2,6 +2,17 @@
 
 Engineering choices agents made on their own, dated, newest first, one or two lines with the reason.
 
+- 2026-12-29: `bcm mount --finder-name` lets in only connections that the kernel made, not whoever knows a secret: macOS tells every user the root's
+  handle ([pitfall](../pitfalls.md)). For that reason MNT may be asked more than once, nothing is held back until the mount is done, and
+  the handle is not compared in constant time: none of it would keep anybody out who got that far. The private socket stays the default.
+- 2026-12-29: Who made a connection is read from `sysctl -b net.inet.tcp.pcblist_n`, a program as `/sbin/mount` is, as our crates allow no `unsafe`. The
+  list counts only if it is right about our own end of the connection, so a changed form refuses everybody, never lets anybody in.
+- 2026-12-29: On a port root gets no names and contents: another user's mount can be moved to our port by the kernel, and what a service of root
+  read there would stay in that mount's cache. An UMNT there is only a reason to look at the mounts, every 0.2 s for 10 s.
+- 2026-12-29: The guard of the port is a shell script in `/bin/sh` that has the port as its stdout and waits for the end of a pipe: no second
+  program and no `unsafe`. It unmounts only what is ours at our folder, and nothing while something else is mounted over it.
+- 2026-12-29: The source with a port is `bcachefs:/PORT/NAME`, not `bcachefs:/NAME`, so that it is unique; the port is no secret. HOST never has the
+  label. In NAME `/`, `,`, `:` and what cannot be seen become `_`, at most 128 bytes.
 - 2026-12-28: `bcm` reads a folder in pieces of 128 entries, as `androidbcachefs` does: far below the 1020 subvolumes that one transaction can look
   up. All entries count, not only subvolumes, as a listing does not tell them apart (`fs/` gives both as folders). A piece that does not get
   on is an error, so that a damaged folder cannot hold `bcm` for ever.

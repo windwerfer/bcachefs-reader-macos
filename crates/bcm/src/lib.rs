@@ -5,6 +5,7 @@
 //! (`bcm_core::error::Class`), never a panic of ours.
 
 pub mod damage;
+mod door;
 mod doubt;
 mod ending;
 pub mod engine;
@@ -32,6 +33,7 @@ use bcachefs_kernel::snapshots::subvolume::SubvolInum;
 use bcm_core::cli::{self, Command, Source};
 use bcm_core::error::{Class, Error, Result};
 use bcm_core::listing::{Entry, Kind, Subvol};
+use bcm_core::volume;
 use engine::Image;
 use export::{How, export};
 use host::System;
@@ -130,11 +132,17 @@ fn dispatch(c: Command, out: &mut dyn Write, err: &mut dyn Write) -> Result<()> 
             subvolumes(found, out, report)?;
             read
         }),
-        Command::Mount { source, folder } => {
-            let mount = Mount::new(folder)?;
+        Command::Mount {
+            source,
+            folder,
+            way,
+        } => {
+            let mount = Mount::new(folder, way)?;
             reading(&source, err, |img, report| {
                 report.begin(img.damage(false), img.notes());
-                mount.serve(img, out, report)
+                let image = Image::first_path(&source.image);
+                let name = volume::name(&img.label(), &image);
+                mount.serve(img, &name, out, report)
             })
         }
     }

@@ -73,7 +73,7 @@ only to select the port:
 | Needs | macOS's own NFS client and a process of ours; no install, no Swift | macOS 15.4 or newer, a Swift part, a restricted entitlement |
 | Signing | nothing special expected | a paid Apple Developer account, even for local tests, according to Apple's forum |
 | Root | not needed for a folder of the user's own: seen on macOS 15, and in the kernel's source (`prepare_coveredvp()` in xnu's `vfs_syscalls.c`) | not looked at yet |
-| Main risk | other users of the Mac reaching the server: answered by a local socket, below. That way is in Apple's source, not in its man page | permission errors on physical disks are reported |
+| Main risk | other users of the Mac reaching the server: answered by a private socket, below. That way is in Apple's source, not in its man page | permission errors on physical disks are reported |
 | Used by others | EdenFS (Meta, NFS version 3) and Buildbarn (version 4), both over a local socket on macOS, by their sources | not looked at yet |
 | Damage in a file | an I/O error, but what was read before it was found is already with the program ([G30](gaps.md)); a damaged entry of a folder is shown as a file that cannot be opened ([G46](gaps.md)) | not looked at yet |
 | State | `bcm mount`, an experiment: ran on macOS 15 on Intel, [with these results](works.md); small files are slow ([G47](gaps.md)); not run on macOS 26 or Apple Silicon | untested |
@@ -83,14 +83,21 @@ macFUSE is the fallback; its kernel extension is closed source, so its licence h
 ### `bcm mount`, the NFS experiment
 
 ```text
-program -> macOS's NFS client -> local socket -> mount.rs -> nfs.rs -> the engine (one thread)
+program -> macOS's NFS client -> door.rs (private socket, or port) -> mount.rs -> nfs.rs -> the engine (one thread)
 ```
 
 - **`bcm-core/src/rpc.rs`** takes messages apart and puts them together, every length bounded. **`bcm/src/nfs.rs`** answers
   one call at a time: NFS version 3 and its MOUNT protocol, read-only, by the reader's own rules for damage.
-  **`bcm/src/mount.rs`** has the socket, the threads, `mount_nfs` and `umount`. Only the thread that opened the image calls the engine.
-- **Who gets in:** there is no network port. The socket is in a new folder of mode 0700, so only its owner and root can connect. The
-  kernel sends the user of each call; all but the owner and root are refused, which keeps other users out of the mounted folder.
-  A handle has 16 random bytes of this run. On TCP every user of the Mac could connect, and a secret in the path would stand in the output of `mount`.
+  **`bcm/src/door.rs`** has the two ways to the server and who may connect; **`mount.rs`** the threads, `mount_nfs` and `umount`.
+  Only the thread that opened the image calls the engine.
+- **Who gets in, the private way (default):** there is no network port. The socket is in a new folder of mode 0700, so only its owner and
+  root can connect. The kernel sends the user of each call; all but the owner and root are refused, which keeps other users out of the mounted
+  folder. A handle has 16 random bytes of this run. The source is `<SOCKET>:/NAME`; Finder's sidebar shows what is before the `:`, so "<".
+- **`--finder-name`:** a port on 127.0.0.1, source `bcachefs:/PORT/NAME`, a second one at the same time `bcachefs 2:/PORT/NAME`. Finder shows
+  HOST and in it the last part; the port only keeps two mounts from being called the same. Every user can connect, and
+  [macOS tells everyone the root's handle](pitfalls.md#mounting-with-macoss-nfs-client). So `door.rs` asks macOS who made each connection
+  (`bcm-core/src/sockets.rs`) and closes all but the kernel's own; the kernel tells truly which user is calling. Root gets no names or contents.
+  A process of its own keeps the port taken and unmounts if `bcm` dies. What is left: [G79 to G81](gaps.md).
+- NAME is the filesystem's label, else the image file's name (`bcm-core/src/volume.rs`). Every user of the Mac can read it.
 - Sources: `mount_nfs(8)`, `mount_nfs.c` and `nfs_vfsops.c`, `nfs_socket.c`, `nfs_vnops.c` in apple-oss-distributions/NFS;
   `PrivHelperServer.cpp` of EdenFS; `nfsv4_mount_darwin.go` of bb-remote-execution; RFC 1813, 5531, 4506.

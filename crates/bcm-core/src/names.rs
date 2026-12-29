@@ -10,7 +10,7 @@ use std::path::Path;
 
 /// Whether @c is a format character that shows nothing itself: a name with one
 /// can look like another, or, reversed in part, end in another extension.
-fn invisible(c: char) -> bool {
+pub(crate) fn invisible(c: char) -> bool {
     matches!(
         c,
         '\u{ad}'

@@ -33,6 +33,8 @@ mkdir "$AT"
 SERVER='' # the last server's process
 FIRST=''  # one before it that still runs
 FAILED=0
+WAY=private # or named: with --finder-name
+ATTACK=$ROOT/scripts/mount-attack.py
 
 is_mounted() { mount | grep -qF " on $(cd "$WORK" && pwd -P)/at ("; }
 
@@ -46,8 +48,9 @@ clean_up() {
     ! is_mounted || umount -f "$AT" || true
   fi
   [[ -z "$SERVER" ]] || kill -KILL "$SERVER" 2> /dev/null || true
+  for left in second again theirs/at; do umount -f "$WORK/$left" 2> /dev/null || true; done
   # never into a mount
-  if ! is_mounted; then
+  if ! mount | grep -F "/$(basename "$WORK")/" > /dev/null; then
     chmod -R u+rwx "$WORK" 2> /dev/null || true # copies have the modes of the image
     rm -rf "$WORK"
   fi
@@ -178,6 +181,7 @@ measured() {
 serve() {
   local end=$((SECONDS + 90)) ready='mounted at'
   [[ $# -eq 2 ]] || ready=/sbin/mount_nfs
+  [[ $# -ne 2 || $WAY = private ]] || set -- --finder-name "$@"
   set -m
   "$BCM" mount "$@" > "$LOG" 2>&1 < /dev/null &
   SERVER=$!
@@ -224,12 +228,156 @@ stop() {
 
 checker() { PATH=/usr/bin:$PATH python3 -I "$ROOT/scripts/images/check.py" "$@"; }
 
+# private_socket: that another user does not reach it
+private_socket() {
+  local socket mine theirs
+  socket=$(mount | sed -n 's/^<\(.*\)>:.* on .*mount-trial.*/\1/p')
+  if [[ -z "$socket" ]]; then
+    fail "no socket in the output of mount"
+  else
+    # The server takes several connections, so this one does not disturb macOS's
+    mine=$(connect "$socket" || true)
+    # shellcheck disable=SC2086
+    theirs=$(connect "$socket" $OTHER_USER || true)
+    if [[ "$mine" != connected ]]; then
+      fail "its own user does not reach the socket, so this shows nothing: $mine; another user: $theirs"
+    elif [[ "$theirs" = EACCES || "$theirs" = EPERM ]]; then
+      pass "another user does not reach the socket: $theirs; its own user does"
+    else
+      fail "another user at the socket: $theirs"
+    fi
+  fi
+}
+
+# two_names: that two mounts at a time have different ones, and that the end of one leaves the other
+two_names() {
+  serve "$IMAGE" "$AT" || return 0
+  FIRST=$SERVER
+  mkdir "$WORK/second"
+  LOG=$WORK/second.log
+  if serve "$IMAGE" "$WORK/second"; then
+    if [[ "$(mount | grep -c '^bcachefs\( 2\)\{0,1\}:/[0-9]*/[^/]* on .*mount-trial')" -eq 2 ]]; then
+      pass "two mounts at a time are two entries"
+    else
+      fail "two mounts at a time: $(mount | grep mount-trial)"
+    fi
+    kill -INT "$SERVER" 2> /dev/null || true
+    wait "$SERVER" || fail "the second of two mounts: exit code $?: $(tail -n 3 "$LOG")"
+    if within 60 ls "$AT" > /dev/null && kill -0 "$FIRST" 2> /dev/null; then
+      pass "the first of two mounts stays"
+    else
+      fail "the first of two mounts is gone"
+    fi
+  fi
+  LOG=$WORK/bcm.log SERVER=$FIRST FIRST=''
+  stop "the first of two mounts"
+}
+
+# source_of: what macOS calls the mount, "HOST:/PORT/NAME"
+source_of() { mount | sed -n "s|^\(.*:/.*\) on .*/$(basename "$WORK")/at (.*|\1|p"; }
+
+# as_other COMMAND...: runs it as the other user, for 120 s at most
+as_other() {
+  # shellcheck disable=SC2086 # a command and its arguments
+  within 120 $OTHER_USER "$@"
+}
+
+# public_port: what another user can try who knows all that macOS tells everybody
+public_port() {
+  local source port path handle line lines=0 crowd before status=0 theirs=$WORK/theirs who again=$WORK/again options
+  source=$(source_of)
+  path=/${source#*:/}
+  if [[ "$source" =~ ^bcachefs(\ [0-9]+)?:/([0-9]+)/[^/]+$ ]]; then
+    pass "its name is $source"
+    port=${BASH_REMATCH[2]}
+  else
+    fail "its name: $source, so NO ATTACK WAS TRIED"
+    return
+  fi
+  handle=$(as_other nfsstat -m -v "$AT" | awk '$1 == "fh" { print $3 }' || true)
+  if [[ -z "$handle" ]]; then
+    fail "nfsstat did not tell the other user the handle of the root, so NO ATTACK WAS TRIED"
+    return
+  fi
+  say "note: another user learns the handle of the root from nfsstat"
+  { mount; ps auxww; cat "$LOG"; } > "$WORK/told"
+  if grep -qF "${handle:0:32}" "$WORK/told"; then fail "the secret is in mount, ps or the log"; fi
+
+  # Its own user is a program too, and has to be refused like anybody else
+  for who in other own; do
+    lines=0
+    if [[ $who = other ]]; then
+      as_other "$PYTHON" -I "$WORK/attack.py" calls "$port" "$path" "$(id -u)" "$handle" > "$WORK/out" 2>&1 || true
+    else
+      within 120 "$PYTHON" -I "$WORK/attack.py" calls "$port" "$path" "$(id -u)" "$handle" > "$WORK/out" 2>&1 || true
+    fi
+    while IFS= read -r line; do
+      lines=$((lines + 1))
+      [[ "$line" = *": closed" ]] || fail "a call of the $who user at the port: $line"
+    done < "$WORK/out"
+    if [[ $lines -eq 11 ]]; then pass "11 calls of the $who user at the port were tried"; else fail "NOT ALL TRIED: $(cat "$WORK/out")"; fi
+  done
+
+  # The kernel itself connects for anybody's mount. First that such a mount can be made at all: by its own user
+  options="vers=3,ro,nosuid,nodev,retrycnt=0,proto=tcp4,localhost,port=$port,mountport=$port"
+  mkdir -p "$again" "$theirs"
+  chmod 1777 "$theirs"
+  if within 60 /sbin/mount_nfs -o "$options" "$source" "$again" 2> "$WORK/err" && within 60 ls "$again/files" > /dev/null; then
+    pass "its own user can mount it a second time"
+  else
+    fail "its own user cannot mount it a second time, so the next line shows nothing: $(cat "$WORK/err")"
+  fi
+  within 60 umount "$again" || fail "umount of the second mount: exit code $?"
+  sleep 12 # longer than bcm looks whether it is gone after an unmount
+  if kill -0 "$SERVER" 2> /dev/null && within 60 ls "$AT/files" > /dev/null; then
+    pass "the end of the second mount did not end the first"
+  else
+    fail "the end of another mount ended the server: $(tail -n 3 "$LOG")"
+  fi
+  as_other mkdir "$theirs/at" || fail "the other user has no folder, so its mount is NOT TRIED"
+  if as_other /sbin/mount_nfs -o "$options" "$source" "$theirs/at" > "$WORK/out" 2>&1; then
+    status=0
+    as_other ls -la "$theirs/at" >> "$WORK/out" 2>&1 || status=$?
+    fail "another user mounted it; ls: exit code $status: $(cat "$WORK/out")"
+    as_other umount -f "$theirs/at" || true
+  elif grep -qiE 'permission denied|not permitted' "$WORK/out"; then
+    pass "another user cannot mount it: $(tail -n 1 "$WORK/out")"
+  else
+    fail "another user cannot mount it, but for another reason: $(cat "$WORK/out")"
+  fi
+
+  # As many connections as they can make, while its own user reads
+  as_other "$PYTHON" -I "$WORK/attack.py" crowd "$port" 30 > "$WORK/crowd" 2>&1 &
+  crowd=$!
+  while kill -0 "$crowd" 2> /dev/null && ! grep -q begins "$WORK/crowd"; do sleep 0.1; done
+  before=$SECONDS
+  measured "read all of it in a crowd" tar -cf - -C "$AT" .
+  [[ $((SECONDS - before)) -lt 30 ]] || fail "a crowd at the port holds its own user up"
+  # A new connection has to wait among them: a mount, or the word that it was unmounted
+  before=$SECONDS status=0
+  within 60 /sbin/mount_nfs -o "$options" "$source" "$again" 2> /dev/null || status=$?
+  say "note: a new mount in the crowd: exit code $status after $((SECONDS - before)) s"
+  [[ $status -ne 0 ]] || within 60 umount "$again" || fail "umount in the crowd: exit code $?"
+  kill -0 "$crowd" 2> /dev/null || fail "the crowd was gone before all was read, so this shows nothing"
+  wait "$crowd" || true
+  if [[ "$(sed -n 's/^made //p' "$WORK/crowd")" -ge 50 ]]; then
+    pass "a crowd at the port: $(tail -n 1 "$WORK/crowd") connections"
+  else
+    fail "NO CROWD: $(cat "$WORK/crowd")"
+  fi
+  if kill -0 "$SERVER" 2> /dev/null && within 60 cat "$AT/files/size-65537.bin" > /dev/null; then
+    pass "after all that it is mounted and its own user reads"
+  else
+    fail "after all that its own user cannot read: $(tail -n 3 "$LOG")"
+  fi
+}
+
 IMAGE=''
 SHA=''
-# row ROW: its image, unpacked, in IMAGE
+# row FOLDER [ROW]: the image of ROW, or of the row FOLDER, unpacked, in IMAGE
 row() {
   mkdir "$WORK/$1"
-  IMAGE=$(checker unpack "$BUNDLE" "$1" "$WORK/$1")
+  IMAGE=$(checker unpack "$BUNDLE" "${2:-$1}" "$WORK/$1")
   SHA=$(shasum -a 256 "$IMAGE")
 }
 unchanged() {
@@ -243,172 +391,209 @@ compared() { checker mounted "$BUNDLE" "$@" < "$WORK/list"; }
 
 say "macOS $(sw_vers -productVersion) $(uname -m), $("$BCM" version), not optimized"
 
-echo "== each tree as mounted"
-for name in v1.40-plain names casefold symlinks snapshots damaged-dirent; do
-  row "$name"
-  listing
-  case $name in
-    damaged-dirent) code=6 ;;
-    symlinks) code=7 ;; # the link that macOS would cut
-    *) code=0 ;;
-  esac
-  if serve "$IMAGE" "$AT"; then
-    try "$name: the mounted tree is right" compared "$name" "$AT"
+trees() {
+  for name in v1.40-plain names casefold symlinks snapshots damaged-dirent; do
+    row "$name"
+    listing
     case $name in
-      v1.40-plain)
-        show mount
-        show nfsstat -m "$AT"
-        show df -h "$AT"
-        show ls -la "$AT"
-        show mdutil -s "$AT"
-        # What Finder sees; without a screen or the permission for it this fails.
-        show osascript -e "tell application \"Finder\" to get name of every item of (POSIX file \"$AT\" as alias)"
-        mkdir "$WORK/cp" "$WORK/ditto"
-        within 600 cp -R "$AT/" "$WORK/cp" || say "note: cp -R: exit code $?"
-        try "cp -R copies all of it" compared "$name" "$WORK/cp" --copy
-        within 600 ditto "$AT" "$WORK/ditto" || say "note: ditto: exit code $?"
-        try "ditto copies all of it" compared "$name" "$WORK/ditto" --copy
+      damaged-dirent) code=6 ;;
+      symlinks) code=7 ;; # the link that macOS would cut
+      *) code=0 ;;
+    esac
+    if serve "$IMAGE" "$AT"; then
+      try "$name: the mounted tree is right" compared "$name" "$AT"
+      case $name in
+        v1.40-plain)
+          show mount
+          show nfsstat -m "$AT"
+          show df -h "$AT"
+          show ls -la "$AT"
+          show mdutil -s "$AT"
+          # What Finder sees; without a screen or the permission for it this fails.
+          show osascript -e "tell application \"Finder\" to get name of every item of (POSIX file \"$AT\" as alias)"
+          mkdir "$WORK/cp" "$WORK/ditto"
+          within 600 cp -R "$AT/" "$WORK/cp" || say "note: cp -R: exit code $?"
+          try "cp -R copies all of it" compared "$name" "$WORK/cp" --copy
+          within 600 ditto "$AT" "$WORK/ditto" || say "note: ditto: exit code $?"
+          try "ditto copies all of it" compared "$name" "$WORK/ditto" --copy
 
-        file=$AT/files/size-65537.bin
-        writes=0
-        for change in "touch '$AT/new'" "mkdir '$AT/new'" "echo x >> '$file'" "rm -f '$file'" "mv '$file' '$AT/new'" \
-          "chmod 600 '$file'" "touch '$file'" "ln '$file' '$AT/new'" "ln -s x '$AT/new'" "xattr -w user.x y '$file'" \
-          "rmdir '$AT/files'" "touch '$AT/.DS_Store'"; do
-          if within 60 /bin/bash -c "$change" > "$WORK/out" 2>&1; then
-            fail "a write did not fail: $change"
-          elif grep -q 'Read-only file system' "$WORK/out"; then
-            writes=$((writes + 1))
-          else
-            fail "a write failed with something else: $change: $(cat "$WORK/out")"
-          fi
-        done
-        say "note: $writes of 12 writes got: Read-only file system"
-
-        if [[ -n "${OTHER_USER:-}" ]]; then
-          chmod 755 "$WORK" # so that only the mount keeps the other one out
-          # shellcheck disable=SC2086 # a command and its arguments
-          if within 60 $OTHER_USER ls "$WORK" > /dev/null 2>&1; then
-            for refused in "ls '$AT/'" "cat '$file'"; do
-              # shellcheck disable=SC2086
-              if within 60 $OTHER_USER /bin/bash -c "$refused" > "$WORK/out" 2>&1; then
-                fail "another user is not refused: $refused"
-              else
-                pass "another user is refused: $refused: $(head -n 1 "$WORK/out")"
-              fi
-            done
-            socket=$(mount | sed -n 's/^<\(.*\)>:.* on .*mount-trial.*/\1/p')
-            if [[ -z "$socket" ]]; then
-              fail "no socket in the output of mount"
+          file=$AT/files/size-65537.bin
+          writes=0
+          for change in "touch '$AT/new'" "mkdir '$AT/new'" "echo x >> '$file'" "rm -f '$file'" "mv '$file' '$AT/new'" \
+            "chmod 600 '$file'" "touch '$file'" "ln '$file' '$AT/new'" "ln -s x '$AT/new'" "xattr -w user.x y '$file'" \
+            "rmdir '$AT/files'" "touch '$AT/.DS_Store'"; do
+            if within 60 /bin/bash -c "$change" > "$WORK/out" 2>&1; then
+              fail "a write did not fail: $change"
+            elif grep -q 'Read-only file system' "$WORK/out"; then
+              writes=$((writes + 1))
             else
-              # The server takes several connections, so this one does not disturb macOS's
-              mine=$(connect "$socket" || true)
-              # shellcheck disable=SC2086
-              theirs=$(connect "$socket" $OTHER_USER || true)
-              if [[ "$mine" != connected ]]; then
-                fail "its own user does not reach the socket, so this shows nothing: $mine; another user: $theirs"
-              elif [[ "$theirs" = EACCES || "$theirs" = EPERM ]]; then
-                pass "another user does not reach the socket: $theirs; its own user does"
+              fail "a write failed with something else: $change: $(cat "$WORK/out")"
+            fi
+          done
+          say "note: $writes of 12 writes got: Read-only file system"
+
+          if [[ -n "${OTHER_USER:-}" ]]; then
+            chmod 755 "$WORK" # so that only the mount keeps the other one out
+            # what its own user has just read is in macOS's cache
+            within 60 cat "$file" > /dev/null || fail "its own user does not read $file"
+            # shellcheck disable=SC2086 # a command and its arguments
+            if within 60 $OTHER_USER ls "$WORK" > /dev/null 2>&1; then
+              for refused in "ls '$AT/'" "cat '$file'"; do
+                # shellcheck disable=SC2086
+                if within 60 $OTHER_USER /bin/bash -c "$refused" > "$WORK/out" 2>&1; then
+                  fail "another user is not refused: $refused"
+                else
+                  pass "another user is refused: $refused: $(head -n 1 "$WORK/out")"
+                fi
+              done
+              if [[ $WAY = private ]]; then
+                private_socket
               else
-                fail "another user at the socket: $theirs"
+                public_port
               fi
+            else
+              fail "NOT TRIED as another user, who does not even get to $WORK"
             fi
           else
-            say "note: not tried as another user, who does not even get to $WORK"
+            say "note: not tried as another user: no OTHER_USER"
           fi
-        else
-          say "note: not tried as another user: no OTHER_USER"
-        fi
 
-        # Ctrl-C while a file is open
-        exec 9< "$file"
-        kill -INT "$SERVER" 2> /dev/null || true
-        sleep 5
-        if grep -q 'still in use' "$LOG" && kill -0 "$SERVER" 2> /dev/null; then
-          pass "Ctrl-C while a file is open does not unmount"
-        else
-          fail "Ctrl-C while a file is open: $(tail -n 3 "$LOG")"
-        fi
-        if [[ -n "$SERVER" ]] && kill -INT "$SERVER" 2> /dev/null; then ended "the second Ctrl-C ends it in any case" 60; fi
-        exec 9<&-
-        ;;
-      names) show ls -la "$AT/n" ;;
-      casefold)
-        # No name of a folder that ignores case; bcm's exit code, 0, shows that it is not called damage
-        while IFS= read -r folder; do
-          if within 60 ls "$folder/a"$'\xff' > "$WORK/out" 2>&1; then
-            fail "a name that is not UTF-8 is there: $folder"
-          elif LC_ALL=C grep -q 'No such file' "$WORK/out"; then # C: the line holds the byte 0xff
-            pass "a name that is not UTF-8 is not there: ${folder#"$AT"}"
+          # Ctrl-C while a file is open
+          exec 9< "$file"
+          kill -INT "$SERVER" 2> /dev/null || true
+          sleep 5
+          if grep -q 'still in use' "$LOG" && kill -0 "$SERVER" 2> /dev/null; then
+            pass "Ctrl-C while a file is open does not unmount"
           else
-            fail "a name that is not UTF-8: $(tail -n 1 "$WORK/out")"
+            fail "Ctrl-C while a file is open: $(tail -n 3 "$LOG")"
           fi
-        done < <(find "$AT" -type d)
-        ;;
-      symlinks)
-        noticed long-target "cp -R '$AT/symlinks' '$WORK/cp-links'"
-        noticed long-target "ditto '$AT/symlinks' '$WORK/ditto-links'"
-        ;;
-      damaged-dirent)
-        show ls -la "$AT/mixed"
-        # Its entry `ghost` leads to nothing (docs/gaps.md, G46)
-        for way in "ls '$AT/mixed'" "ls -la '$AT/mixed'" "ls -f '$AT/mixed'" "find '$AT/mixed'"; do names ghost "$way"; done
-        # Of tar's messages only those of -v have the name (docs/pitfalls.md)
-        for way in "cat '$AT/mixed/ghost'" "cp -R '$AT/mixed' '$WORK/cp-mixed'" "ditto '$AT/mixed' '$WORK/ditto-mixed'" \
-          "tar -cvf /dev/null -C '$AT' mixed"; do
-          refuses ghost "$way"
-        done
-        noticed ghost "tar -cf /dev/null -C '$AT' mixed"
-        ;;
-    esac
-    [[ -z "$SERVER" ]] || stop "$name" "$code"
-  fi
-  unchanged "$name"
-done
-
-echo "== other ways to end it"
-row smoke
-if serve "$IMAGE" "$AT"; then
-  within 60 umount "$AT" || fail "umount: exit code $?"
-  ended "umount from outside ends it" 30
-fi
-if serve "$IMAGE" "$AT"; then
-  within 60 diskutil unmount "$AT" || fail "diskutil unmount: exit code $?"
-  ended "diskutil unmount, as Finder's eject, ends it" 30
-fi
-if serve "$IMAGE" "$AT"; then
-  kill -TERM "$SERVER" 2> /dev/null || true
-  ended "SIGTERM unmounts and ends it" 60
-fi
-if serve "$IMAGE" "$AT"; then
-  within 60 umount -f "$AT" || fail "umount -f: exit code $?"
-  ended "umount -f from outside is noticed" 30 3
-  if grep -q 'no longer mounted' "$LOG"; then pass "and said"; else fail "it is not said: $(tail -n 3 "$LOG")"; fi
-fi
-# A server whose mount is gone leaves another one at the same folder alone. It is stopped until that is there.
-LOG=$WORK/first.log
-if serve "$IMAGE" "$AT"; then
-  FIRST=$SERVER
-  within 60 umount -f "$AT" || fail "umount -f: exit code $?"
-  kill -STOP "$FIRST" 2> /dev/null || fail "the first server has ended already"
-  LOG=$WORK/bcm.log
-  if serve "$IMAGE" "$AT"; then
-    kill -TERM "$FIRST" 2> /dev/null || true
-    kill -CONT "$FIRST" 2> /dev/null || true
-    end=$((SECONDS + 30))
-    while kill -0 "$FIRST" 2> /dev/null && [[ $SECONDS -lt $end ]]; do sleep 0.1; done
-    if kill -0 "$FIRST" 2> /dev/null; then fail "the first server still runs after 30 s"; fi
-    if is_mounted && kill -0 "$SERVER" 2> /dev/null && within 60 ls "$AT" > /dev/null; then
-      pass "a server whose mount is gone leaves another mount at its folder alone"
-    else
-      fail "a server whose mount is gone ended another's: $(tail -n 3 "$WORK/first.log")"
+          if [[ -n "$SERVER" ]] && kill -INT "$SERVER" 2> /dev/null; then ended "the second Ctrl-C ends it in any case" 60; fi
+          exec 9<&-
+          ;;
+        names) show ls -la "$AT/n" ;;
+        casefold)
+          # No name of a folder that ignores case; bcm's exit code, 0, shows that it is not called damage
+          while IFS= read -r folder; do
+            if within 60 ls "$folder/a"$'\xff' > "$WORK/out" 2>&1; then
+              fail "a name that is not UTF-8 is there: $folder"
+            elif LC_ALL=C grep -q 'No such file' "$WORK/out"; then # C: the line holds the byte 0xff
+              pass "a name that is not UTF-8 is not there: ${folder#"$AT"}"
+            else
+              fail "a name that is not UTF-8: $(tail -n 1 "$WORK/out")"
+            fi
+          done < <(find "$AT" -type d)
+          ;;
+        symlinks)
+          noticed long-target "cp -R '$AT/symlinks' '$WORK/cp-links'"
+          noticed long-target "ditto '$AT/symlinks' '$WORK/ditto-links'"
+          ;;
+        damaged-dirent)
+          show ls -la "$AT/mixed"
+          # Its entry `ghost` leads to nothing (docs/gaps.md, G46)
+          for way in "ls '$AT/mixed'" "ls -la '$AT/mixed'" "ls -f '$AT/mixed'" "find '$AT/mixed'"; do names ghost "$way"; done
+          # Of tar's messages only those of -v have the name (docs/pitfalls.md)
+          for way in "cat '$AT/mixed/ghost'" "cp -R '$AT/mixed' '$WORK/cp-mixed'" "ditto '$AT/mixed' '$WORK/ditto-mixed'" \
+            "tar -cvf /dev/null -C '$AT' mixed"; do
+            refuses ghost "$way"
+          done
+          noticed ghost "tar -cf /dev/null -C '$AT' mixed"
+          ;;
+      esac
+      [[ -z "$SERVER" ]] || stop "$name" "$code"
     fi
-    stop "the second mount at a folder"
+    unchanged "$name"
+  done
+}
+
+endings() {
+  row smoke
+  if serve "$IMAGE" "$AT"; then
+    within 60 umount "$AT" || fail "umount: exit code $?"
+    ended "umount from outside ends it" 30
   fi
-  kill -KILL "$FIRST" 2> /dev/null || true
-  FIRST=''
+  if serve "$IMAGE" "$AT"; then
+    within 60 diskutil unmount "$AT" || fail "diskutil unmount: exit code $?"
+    ended "diskutil unmount, as Finder's eject, ends it" 30
+  fi
+  if serve "$IMAGE" "$AT"; then
+    kill -TERM "$SERVER" 2> /dev/null || true
+    ended "SIGTERM unmounts and ends it" 60
+  fi
+  if serve "$IMAGE" "$AT"; then
+    within 60 umount -f "$AT" || fail "umount -f: exit code $?"
+    ended "umount -f from outside is noticed" 30 3
+    if grep -q 'no longer mounted' "$LOG"; then pass "and said"; else fail "it is not said: $(tail -n 3 "$LOG")"; fi
+  fi
+  # A server whose mount is gone leaves another one at the same folder alone. It is stopped until that is there.
+  LOG=$WORK/first.log
+  if serve "$IMAGE" "$AT"; then
+    FIRST=$SERVER
+    within 60 umount -f "$AT" || fail "umount -f: exit code $?"
+    kill -STOP "$FIRST" 2> /dev/null || fail "the first server has ended already"
+    LOG=$WORK/bcm.log
+    if serve "$IMAGE" "$AT"; then
+      kill -TERM "$FIRST" 2> /dev/null || true
+      kill -CONT "$FIRST" 2> /dev/null || true
+      end=$((SECONDS + 30))
+      while kill -0 "$FIRST" 2> /dev/null && [[ $SECONDS -lt $end ]]; do sleep 0.1; done
+      if kill -0 "$FIRST" 2> /dev/null; then fail "the first server still runs after 30 s"; fi
+      if is_mounted && kill -0 "$SERVER" 2> /dev/null && within 60 ls "$AT" > /dev/null; then
+        pass "a server whose mount is gone leaves another mount at its folder alone"
+      else
+        fail "a server whose mount is gone ended another's: $(tail -n 3 "$WORK/first.log")"
+      fi
+      stop "the second mount at a folder"
+    fi
+    kill -KILL "$FIRST" 2> /dev/null || true
+    FIRST=''
+  fi
+  LOG=$WORK/bcm.log
+  [[ $WAY = private ]] || two_names
+  unchanged smoke
+}
+
+cp "$ATTACK" "$WORK/attack.py" # where the other user can read it
+chmod 644 "$WORK/attack.py"
+
+echo "== the calls of an attack are right ones"
+row attack smoke
+if serve "$IMAGE"; then
+  # at a socket of its own user they get answers; the last one ends the server
+  source=$(sed -n "s/^.* '<\(.*\)' 'FOLDER'$/\1/p" "$LOG")
+  socket=${source%>:/*} path=/${source#*>:/}
+  handle=$("$PYTHON" -I "$ATTACK" handle "$socket" "$path" "$(id -u)" || true)
+  try "the calls were made" "$PYTHON" -I "$ATTACK" calls "$socket" "$path" "$(id -u)" "$handle"
+  cat > "$WORK/want" << 'EOF'
+null: answer 0 0
+mount: answer 0 0 0
+mount as root: answer 0 0 0
+attributes: answer 0 0 0
+names: answer 0 0 0
+names as root: answer 0 0 0
+nearly right handle: answer 0 0 10001
+invented handle: answer 0 0 10001
+no handle: answer 0 0 10001
+unmount: answer 0 0
+unmount as root: answer 0 0
+EOF
+  if cmp "$WORK/want" "$WORK/out"; then pass "each got the answer it should"; else fail "the calls of the attack are wrong"; fi
+  ended "an unmount at the socket ends it" 30
 fi
-LOG=$WORK/bcm.log
-unchanged smoke
+unchanged "the calls"
+
+for WAY in private named; do
+  echo "== each tree as mounted, the $WAY way"
+  trees
+  echo "== other ways to end it, the $WAY way"
+  endings
+  # copies have the modes of the image
+  for old in "$WORK"/*/; do
+    [[ "$old" != "$AT/" ]] || continue
+    chmod -R u+rwx "$old" 2> /dev/null || true # one may be another user's
+    rm -rf "$old"
+  done
+done
+WAY=private
 
 echo "== ended before it is mounted"
 row encrypted
@@ -500,6 +685,9 @@ speed "5000 files: all read (tar)" tar -cf - -C "$AT" .
 speed "5000 files: all copied (ditto)" ditto "$AT" "$WORK/ditto-big"
 # macOS takes a buffer of rsize for each file, however small
 for size in 32768 262144; do speed_by_hand "$size" "5000 files: all read (tar)" tar -cf - -C "$AT" .; done
+WAY=named
+speed "5000 files, with a name in Finder: all read (tar)" tar -cf - -C "$AT" .
+WAY=private
 unchanged big-dir
 rm -rf "$WORK/export" "$WORK/ditto-big"
 
@@ -509,6 +697,9 @@ SHA=$(shasum -a 256 "$IMAGE")
 timed "256 MiB: bcm cat" "$BCM" cat "$IMAGE" large.bin
 timed "256 MiB: bcm export" "$BCM" export "$IMAGE" "$WORK/export"
 speed "256 MiB: cat" cat "$AT/large.bin"
+WAY=named
+speed "256 MiB, with a name in Finder: cat" cat "$AT/large.bin"
+WAY=private
 speed "256 MiB: ditto" ditto "$AT/large.bin" "$WORK/large.copy"
 try "the large file is copied right" cmp "$WORK/export/large.bin" "$WORK/large.copy"
 rm -f "$WORK/large.copy"
@@ -583,6 +774,43 @@ if killed; then
     say "note: after the kill, with an access every few seconds: macOS unmounted it by itself within $((SECONDS - before)) s"
   fi
 fi
+# With a port nobody else may answer the kernel in its place: a process of its own holds the port and unmounts
+WAY=named
+if serve "$IMAGE" "$AT"; then
+  port=$(source_of | sed 's|^.*:/\([0-9]*\)/.*|\1|')
+  squat=("$PYTHON" -I "$WORK/attack.py" squat "${port:-0}" 60)
+  # shellcheck disable=SC2206 # a command and its arguments
+  [[ -z "${OTHER_USER:-}" ]] || squat=($OTHER_USER "${squat[@]}")
+  "${squat[@]}" > "$WORK/squat" 2>&1 &
+  squatter=$!
+  while kill -0 "$squatter" 2> /dev/null && ! grep -q begins "$WORK/squat"; do sleep 0.1; done
+  sleep 1
+  ! grep -q listens "$WORK/squat" || fail "somebody else listens at the port of a server that runs"
+  ( while head -c 1000 "$AT/large.bin"; do :; done ) > /dev/null 2>&1 & # so that the kernel wants an answer
+  reader=$!
+  before=$SECONDS
+  kill -KILL "$SERVER"
+  wait "$SERVER" 2> /dev/null || true
+  SERVER=''
+  while is_mounted && [[ $((SECONDS - before)) -lt 60 ]]; do
+    if grep -q listens "$WORK/squat" && is_mounted; then fail "somebody else listens at the port while it is mounted"; fi
+    sleep 0.1
+  done
+  if is_mounted; then
+    fail "after the kill of a server with a port: still mounted after 60 s"
+    umount -f "$AT" || true
+  else
+    pass "after the kill of a server with a port it is unmounted within $((SECONDS - before)) s"
+  fi
+  kill "$reader" 2> /dev/null || true
+  wait "$squatter" || true
+  if grep -q 'listens after' "$WORK/squat" && grep -q 'nobody connected' "$WORK/squat"; then
+    pass "whoever waited for the port got it only when nobody asked there any more: $(tr '\n' ' ' < "$WORK/squat")"
+  else
+    fail "whoever waited for the port, or it was NOT TRIED: port $port: $(tr '\n' ' ' < "$WORK/squat")"
+  fi
+fi
+WAY=private
 unchanged "the large file"
 
 echo "== summary"

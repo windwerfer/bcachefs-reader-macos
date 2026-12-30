@@ -48,8 +48,6 @@ pub struct Report<'a> {
     unwritten: u64,
     /// Entries left out for their names.
     names: u64,
-    /// Files past the output limit.
-    too_large: u64,
     unsupported: u64,
     /// Files and links left out, as the target had one of their name, and those of them that
     /// have another size or date there.
@@ -64,21 +62,20 @@ pub struct Report<'a> {
 }
 
 /// What is named, in groups: first what was lost, then the files that nobody
-/// can check, those past the output limit, and, which are no errors, what is not
+/// can check, and, which are no errors, what is not
 /// supported and what the target had already, first what differs from the image. The
 /// first ones get their room in MAX_KEPT from the later ones.
 #[derive(Default)]
 struct Kept {
-    groups: [Group; 6],
+    groups: [Group; 5],
     bytes: usize,
 }
 
 const LOST: usize = 0;
 const UNVERIFIED: usize = 1;
-const TOO_LARGE: usize = 2;
-const UNSUPPORTED: usize = 3;
-const DIFFERENT: usize = 4;
-const THERE: usize = 5;
+const UNSUPPORTED: usize = 2;
+const DIFFERENT: usize = 3;
+const THERE: usize = 4;
 
 /// By what a name was taken in the target before this export.
 pub enum Taken {
@@ -151,14 +148,14 @@ impl Kept {
         for e in self.entries() {
             text += &format!("{}: {}: {}\n", e.what, e.path, e.why);
         }
-        let [lost, unverified, large, unsupported, different, there] =
+        let [lost, unverified, unsupported, different, there] =
             self.groups.each_ref().map(Group::left_out);
         let there = different + there;
-        let more = lost + unverified + large + unsupported + there;
+        let more = lost + unverified + unsupported + there;
         if more != 0 {
             text += &format!(
                 "... and {more} more ({lost} not read or not written, {unverified} not checked, \
-                 {large} too large, {unsupported} not supported, {there} there already): this list ends at {MAX_KEPT} bytes\n"
+                 {unsupported} not supported, {there} there already): this list ends at {MAX_KEPT} bytes\n"
             );
         }
         text
@@ -192,7 +189,6 @@ impl<'a> Report<'a> {
             unchecked_folders: 0,
             unwritten: 0,
             names: 0,
-            too_large: 0,
             unsupported: 0,
             there: 0,
             differ: 0,
@@ -262,13 +258,6 @@ impl<'a> Report<'a> {
     pub fn refused_name(&mut self, path: &str, why: impl Display) {
         self.names += 1;
         self.name("left out", self.names, path, why, LOST);
-    }
-
-    /// The file @path of the image is left out for its size. Whether it is damaged
-    /// is not said: its size may be.
-    pub fn too_large(&mut self, path: &str, why: impl Display) {
-        self.too_large += 1;
-        self.name("too large", self.too_large, path, why, TOO_LARGE);
     }
 
     /// @path of the image is of a kind that is not exported: no error.
@@ -349,7 +338,6 @@ impl<'a> Report<'a> {
             there: self.there,
             differ: self.differ,
             other_kind: self.other_kind,
-            too_large: self.too_large,
             unchecked: self.unchecked,
             damaged: self.unread - self.folders,
             parts: self.parts,
@@ -375,10 +363,7 @@ impl<'a> Report<'a> {
 
     /// Whether something of the image could not be read, or not be trusted.
     pub fn any_unread(&self) -> bool {
-        self.unread != 0
-            || self.unchecked != 0
-            || self.unchecked_folders != 0
-            || self.too_large != 0
+        self.unread != 0 || self.unchecked != 0 || self.unchecked_folders != 0
     }
 
     /// What reading @path gave; an entry the image does not give is noted, for
@@ -633,7 +618,7 @@ mod tests {
         assert!((190..200).contains(&listed), "{listed}");
         assert!(text.len() <= MAX_KEPT + 100);
         let last = format!(
-            "... and {0} more ({0} not read or not written, 0 not checked, 0 too large, 0 not \
+            "... and {0} more ({0} not read or not written, 0 not checked, 0 not \
              supported, 0 there already): \
              this list ends at 16777216 bytes",
             300 - listed
@@ -670,7 +655,7 @@ mod tests {
         );
         assert!(text.len() <= MAX_KEPT + 200);
         let last = format!(
-            "... and {0} more (0 not read or not written, 0 not checked, 0 too large, {0} not \
+            "... and {0} more (0 not read or not written, 0 not checked, {0} not \
              supported, 0 there already): \
              this list ends at 16777216 bytes",
             301 - links

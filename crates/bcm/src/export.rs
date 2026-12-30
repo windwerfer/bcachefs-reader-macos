@@ -3,18 +3,18 @@
 
 use crate::doubt::Evidence;
 use crate::ending::Good;
+use crate::host;
 use crate::host::{
     Dirs, Host, Id, Spot, There, id_of, refuses_name, set_link_time, set_mode, set_time,
 };
 use crate::lost::{Lost, saved_name};
-use crate::out::{Out, gone, is_full, removed, written};
+use crate::out::{Out, gone, has_no_room, is_full, removed, written};
 use crate::plan::{Plan, Planned, TOP};
 use crate::report::{Report, Taken};
-use crate::rescue::{Stepped, salvage};
+use crate::rescue::salvage;
 use crate::walk::{
-    Tree, below, doubted, follow, host_shown, kind, mode, of, other_kind, pieces, shown, walk,
+    Tree, below, doubted, follow, host_shown, kind, mode, of, other_kind, shown, walk,
 };
-use crate::{advice, host, within_limit};
 use bcm_core::error::{Class, Error, Result};
 use bcm_core::listing::{Kind, join};
 use bcm_core::names::{escape, shorten};
@@ -31,8 +31,6 @@ use std::rc::Rc;
 /// How to export.
 #[derive(Clone, Copy)]
 pub struct How {
-    /// The most to write, in bytes.
-    pub max_output: u64,
     /// Save what can be read of the damaged files, and leave out the others, which an
     /// export before gave.
     pub rescue: bool,
@@ -57,10 +55,8 @@ impl How {
 /// nobody can check is exported like a good one, and counted.
 /// Links come last, so that nothing is ever written with one in place; the modes
 /// and times of directories after them.
-/// The sizes of all files are checked first too: more than @max_output exports
-/// nothing, but of a damaged image a single file with more is left out, as its
-/// size may be the damage. If only what is not good is to be saved, that alone
-/// counts, and what is past the limit is left out.
+/// A file is read and written only where it has data, so one that claims any size costs what
+/// its data cost.
 pub fn export(
     img: &dyn Tree,
     target: &dyn Host,
@@ -69,32 +65,12 @@ pub fn export(
     how: How,
     report: &mut Report<'_>,
 ) -> Result<()> {
-    let max_output = how.max_output;
     let mut plan = planned(img, path, report).inspect_err(|e| {
         if matches!(e.class, Class::Read | Class::NotFound) {
             report.nothing_copied();
         }
     })?;
-    let damaged = report.any_unread() || img.damaged();
-    if damaged && how.good() {
-        let large = |e: &&Planned| e.kind == Kind::File && e.inode.bi_size > max_output;
-        let large: Vec<_> = plan.entries().filter(large).map(|e| e.nth).collect();
-        for nth in large {
-            let why = past_limit(plan.get(nth).inode.bi_size, max_output, max_output);
-            report.too_large(&below(path, &plan.path(nth)), why);
-            plan.leave_out(nth);
-        }
-    }
     plan.count();
-    let total = plan
-        .entries()
-        .filter(|e| e.kind == Kind::File && how.good())
-        .fold(0u64, |sum, e| sum.saturating_add(e.inode.bi_size));
-    let advice = advice(
-        damaged,
-        "sizes may be wrong; export its directories one at a time, or if they look right",
-    );
-    within_limit(&shown(path), total, max_output, &advice)?;
 
     let open = Dirs::below(dir).map_err(|e| host(host_shown(dir), &e))?;
     let mut export = Export {
@@ -111,7 +87,6 @@ pub fn export(
         ours: HashMap::new(),
         made: Vec::new(),
         files: Good::default(),
-        room: max_output,
     };
     let mut stopped = None;
     let links = plan.entries().filter(|e| e.kind == Kind::Symlink);
@@ -152,14 +127,6 @@ fn planned(img: &dyn Tree, path: &[Vec<u8>], report: &mut Report<'_>) -> Result<
         _ => e,
     })?;
     Ok(plan)
-}
-
-/// Why a file of @size bytes is left out, with @room left of the limit @max.
-fn past_limit(size: u64, room: u64, max: u64) -> String {
-    match size > max {
-        true => format!("{size} bytes, more than the output limit of {max}"),
-        false => format!("{size} bytes, more than the {room} left of the output limit of {max}"),
-    }
 }
 
 /// The directory @path, as the first of an Export's @doubted, if the image
@@ -231,8 +198,9 @@ enum Failed<'a> {
     /// It is not known to be damaged, and only damaged files are wanted; whether the target has it from an
     /// export before.
     LeftOut(bool),
-    /// There is no room for it in the output limit: why.
-    TooLarge(String),
+    /// Its holes make it larger than the target has room for: its data can be all there is
+    /// of it, and other files fit.
+    NoRoom(io::Error),
     /// It is whole, but under the name of a part, this one.
     Unnamed(io::Error, PathBuf),
     /// This directory above it could not be made.
@@ -275,8 +243,6 @@ struct Export<'a> {
     /// The directories it made, each after the one it is in.
     made: Vec<usize>,
     files: Good,
-    /// What may still be written, if only files that are not good are saved.
-    room: u64,
 }
 
 impl<'a> Export<'a> {
@@ -333,13 +299,12 @@ impl<'a> Export<'a> {
                 self.files.left_out += 1;
                 self.files.absent += u64::from(!there);
             }
-            Failed::TooLarge(why) => report.too_large(&path, why),
-            Failed::Bad(kept, why) => {
-                if kept {
-                    self.room = self.room.saturating_sub(e.inode.bi_size);
-                }
-                report.damaged_file(&path, kept, why);
+            Failed::NoRoom(why) => {
+                let size = e.inode.bi_size;
+                let why = format!("its size of {size} bytes has no room in the target: {why}");
+                report.unwritten(&path, why);
             }
+            Failed::Bad(kept, why) => report.damaged_file(&path, kept, why),
             Failed::There(taken) => report.there(&path, &taken, &self.with_all_in(e)),
             Failed::Name(why) => report.refused_name(&path, why + &self.with_all_in(e)),
             Failed::Unnamed(why, part) => report.unwritten(
@@ -721,11 +686,6 @@ impl<'a> Export<'a> {
             if !self.to_rescue(e) {
                 return Err(self.not_damaged(e));
             }
-            let size = e.inode.bi_size;
-            if size > self.room {
-                let why = past_limit(size, self.room, self.how.max_output);
-                return Err(Failed::TooLarge(why));
-            }
             self.need(e.above)?;
         }
         let to = self.spot(e).map_err(Failed::Host)?;
@@ -787,8 +747,9 @@ impl<'a> Export<'a> {
             }
             false => why,
         };
+        let mut holes = false;
         let f = written(out, |out| {
-            self.copy(e, rescue, &mut lost, out)?;
+            self.copy(e, rescue, &mut lost, &mut holes, out)?;
             // finish() sets the length, which can fill a disk without sparse files
             match worthless(&lost) {
                 true => Err(io::ErrorKind::InvalidData.into()),
@@ -805,7 +766,7 @@ impl<'a> Export<'a> {
             Err(_) if worthless(&lost) => {
                 return Err(bad(&lost, |why| gone(self.target, at, not_kept(why))));
             }
-            Err(why) if is_full(&why) && self.doubted_size(e, &mut lost) => {
+            Err(why) if has_no_room(&why) && self.doubted_size(e, &mut lost) => {
                 let no_room = |lost: String| {
                     format!(
                         "{lost}; its size of {size} bytes may be wrong too, and has no room in \
@@ -814,7 +775,14 @@ impl<'a> Export<'a> {
                 };
                 return Err(bad(&lost, |why| gone(self.target, at, no_room(why))));
             }
-            Err(why) => return Err(Failed::Host(removed(self.target, at, why))),
+            Err(why) => {
+                let no_room = holes && is_full(&why);
+                let why = removed(self.target, at, why);
+                return Err(match no_room {
+                    true => Failed::NoRoom(why),
+                    false => Failed::Host(why),
+                });
+            }
         }
         if lost.is_damaged() {
             return Err(Failed::Bad(true, lost.kept(size, &place.told)));
@@ -837,31 +805,53 @@ impl<'a> Export<'a> {
     }
 
     /// @e to @out, up to the first place that cannot be read, or with @rescue
-    /// all that can be; what is wrong with it to @lost.
+    /// all that can be; what is wrong with it to @lost. What has no data is stepped over,
+    /// and @holes tells that something was.
     fn copy(
         &self,
         e: &Planned,
         rescue: bool,
         lost: &mut Lost,
+        holes: &mut bool,
         out: &mut dyn Out,
     ) -> io::Result<()> {
-        let file = (e.inum, &e.inode);
-        let mut stepped = Stepped::default();
-        for range in pieces(e.inode.bi_size, self.img.piece()) {
-            match self.img.read(file, range.clone()) {
+        let (img, file, size) = (self.img, (e.inum, &e.inode), e.inode.bi_size);
+        // the start of the piece that holds the byte @at
+        let piece_of = |at: u64| match at < size {
+            true => at - at % img.piece(),
+            false => size,
+        };
+        let mut at = 0;
+        while at < size {
+            let end = size.min(at.saturating_add(img.piece()));
+            let mut next = end;
+            match img.read(file, at..end) {
                 Ok(data) => out.write(&data)?,
                 Err(why) if rescue => {
-                    let (data, missing) = salvage(self.img, file, range, &mut stepped);
-                    if missing != 0 {
-                        lost.unread += missing;
-                        lost.why.get_or_insert(why);
+                    lost.why.get_or_insert(why);
+                    match img.blind_to(file, at).map(piece_of) {
+                        Some(blind) if blind > end => {
+                            lost.unread += blind - at;
+                            out.skip(blind - at)?;
+                            *holes = true;
+                            next = blind;
+                        }
+                        _ => lost.unread += salvage(img, file, at..end, out)?,
                     }
-                    out.write(&data)?;
                 }
                 Err(why) => {
                     lost.why = Some(why);
                     return Ok(());
                 }
+            }
+            at = next;
+            if at < size {
+                let data = piece_of(img.data_from(file, at).unwrap_or(size)).max(at);
+                if data > at {
+                    out.skip(data - at)?;
+                    *holes = true;
+                }
+                at = data;
             }
         }
         self.suspect(e, lost);
@@ -1035,14 +1025,12 @@ mod tests {
     use std::time::{Duration, UNIX_EPOCH};
 
     const WHOLE: How = How {
-        max_output: u64::MAX,
         rescue: false,
         all: false,
     };
     const RESCUE: How = How {
         rescue: true,
         all: true,
-        ..WHOLE
     };
 
     /// An export of @img to @to: the exit code, and what it said.
@@ -1369,6 +1357,10 @@ mod tests {
         impl Out for Full {
             fn write(&mut self, data: &[u8]) -> io::Result<()> {
                 self.0.write(data)
+            }
+
+            fn skip(&mut self, len: u64) -> io::Result<()> {
+                self.0.skip(len)
             }
 
             fn finish(self: Box<Self>) -> io::Result<File> {
@@ -1797,12 +1789,11 @@ mod tests {
             .no_inode("C.incomplete")
             .file_bad("d", &bad, 512, &[1])
             .file_of("d.incomplete", 1 << 60);
-        let how = How {
-            max_output: 1 << 20,
-            ..RESCUE
-        };
-        let (code, said) = ended(|report| export(&img, &System, &[], &to.0, how, report));
-        assert_eq!(code, 6, "{said}");
+        let (code, said) = ended(|report| {
+            let host = Making(no_absurd_size);
+            export(&img, &host, &[], &to.0, RESCUE, report)
+        });
+        assert_eq!(code, 3, "{said}");
         assert_eq!(
             to.holds(),
             [
@@ -1933,6 +1924,10 @@ mod tests {
                 self.0.write(data)
             }
 
+            fn skip(&mut self, len: u64) -> io::Result<()> {
+                self.0.skip(len)
+            }
+
             fn finish(self: Box<Self>) -> io::Result<File> {
                 self.0.finish()
             }
@@ -1972,97 +1967,140 @@ mod tests {
         assert_eq!(to.read("f.incomplete"), [7; PIECE]);
     }
 
-    #[test]
-    fn of_a_damaged_image_only_the_file_with_an_absurd_size_is_left_out() {
-        let img = || {
-            TestTree::new()
-                .file("a", b"one")
-                .file_of("b", 1 << 60)
-                .file("c", b"three")
-        };
-        let limited = |img: &TestTree, to: &Scratch, max_output, rescue| {
-            let how = How {
-                max_output,
-                rescue,
-                all: rescue,
-            };
-            ended(|report| export(img, &System, &[], &to.0, how, report))
-        };
-        for (img, unread, rescue) in [
-            (img().damaged(), 0, false),
-            (img().damaged(), 0, true),
-            (img().no_inode("d"), 1, false),
-            (img().no_inode("d"), 1, true),
-        ] {
-            let to = Scratch::new("absurd");
-            let (code, said) = limited(&img, &to, 1000, rescue);
-            assert_eq!(code, 6, "{said}");
-            assert_eq!(to.holds(), ["a", "bcm-skipped.txt", "c"]);
-            let line =
-                "too large: /b: 1152921504606846976 bytes, more than the output limit of 1000";
-            assert_eq!(list(&to).last().map(String::as_str), Some(line));
-            assert!(said.contains(&format!("bcm: {line}\n")), "{said}");
-            assert!(said.contains("\n  1 file left out because of the output limit\n"));
-            assert_eq!(said.matches(" damaged file").count(), unread, "{said}");
-            assert!(said.contains(" with --no-limit or a larger --max-output."));
+    /// A new file on a disk that takes none of more than 16 TiB, as ext4, whatever this
+    /// system has.
+    fn no_absurd_size(at: BorrowedFd<'_>, name: &[u8]) -> io::Result<Box<dyn Out>> {
+        struct Small(Box<dyn Out>);
+        impl Out for Small {
+            fn write(&mut self, data: &[u8]) -> io::Result<()> {
+                self.0.write(data)
+            }
 
-            // the sum of the others is still checked
-            let to = Scratch::new("absurd-sum");
-            let (code, said) = limited(&img, &to, 7, rescue);
-            assert_eq!(code, 8, "{said}");
-            assert!(!to.0.exists());
-            assert!(said.contains("/: 8 bytes (holes included), more than the output limit of 7;"));
-            assert!(said.contains("export its directories one at a time, or if they look right"));
-            assert!(said.contains("--no-limit"), "{said}");
+            fn skip(&mut self, len: u64) -> io::Result<()> {
+                match len > 16 << 40 {
+                    true => Err(io::ErrorKind::FileTooLarge.into()),
+                    false => self.0.skip(len),
+                }
+            }
+
+            fn finish(self: Box<Self>) -> io::Result<File> {
+                self.0.finish()
+            }
         }
-        let to = Scratch::new("absurd-good");
-        let (code, said) = limited(&img(), &to, 1000, true);
-        assert_eq!(code, 8, "{said}");
-        assert!(!to.0.exists());
-        assert!(said.contains("--no-limit") && !said.contains("not read"));
+        Ok(Box::new(Small(System.create(at, name)?)))
     }
 
     #[test]
-    fn only_what_a_rescue_saves_counts_towards_the_limit() {
-        let bad = data(3 * PIECE);
-        let size = bad.len() as u64;
-        // good, and far more than the limit; the holes are not read
-        let img = TestTree::new()
-            .file("a", &data(9 * PIECE))
-            .file_of("b", 1 << 60)
-            .file_bad("c", &bad, 512, &[3])
-            .file_bad("d", &bad, 512, &[3])
-            .file("e", b"small")
-            .unverified("e")
-            .file_of("f", 1 << 60)
-            .unverified("f");
-        for (max_output, saved, past) in [
-            (2 * size + 5, &["c.incomplete", "d.incomplete"][..], &[][..]),
-            (size + 5, &["c.incomplete"], &["d"]),
-            (size - 1, &[], &["c", "d"]),
-        ] {
-            let how = How {
-                max_output,
-                all: false,
-                ..RESCUE
-            };
-            let to = Scratch::new("limit-rescue");
-            let (code, said) = ended(|report| export(&img, &System, &[], &to.0, how, report));
-            assert_eq!(code, 6, "{said}");
-            let mut held = to.holds();
-            held.retain(|name| name != "bcm-skipped.txt");
-            assert_eq!(held, saved);
-            let list = list(&to);
-            let large: Vec<_> = list
-                .iter()
-                .filter(|l| l.starts_with("too large: /"))
-                .collect();
-            let large: Vec<_> = large.iter().map(|l| &l[12..13]).collect();
-            assert_eq!(large, past, "{said}");
-            assert!(said.contains("\n  2 good files left out: "), "{said}");
-            assert!(said.contains(" 2 files could not be checked."), "{said}");
+    fn a_huge_size_takes_neither_time_nor_room() {
+        const HUGE: u64 = 1 << 42;
+        let sound = TestTree::new()
+            .file("a", b"one")
+            .file("b", &data(3 * PIECE))
+            .size_is("b", HUGE)
+            .file("c", b"three");
+        let bad = TestTree::new()
+            .file_bad("b", &data(3 * PIECE), 512, &[0])
+            .size_is("b", HUGE);
+        for (img, code, held) in [(sound, 0, "b"), (bad, 6, "b.incomplete")] {
+            let to = Scratch::new("huge");
+            let (got, said) = rescued(&img, &to);
+            assert_eq!(got, code, "{said}");
+            let huge = std::fs::metadata(to.0.join(held)).unwrap();
+            assert_eq!(huge.len(), HUGE);
+            assert!(huge.blocks() < 1000, "{}", huge.blocks());
+            assert!(img.reads() < 50, "{}", img.reads());
         }
-        assert!(img.reads() < 200, "{}", img.reads());
+    }
+
+    #[test]
+    fn a_hole_stays_as_long_as_it_is() {
+        let mut data = data(9 * PIECE + 100);
+        data[2 * PIECE + 7..6 * PIECE + 9].fill(0);
+        let img = TestTree::new()
+            .file("f", &data)
+            .hole("f", 2 * PIECE + 7..6 * PIECE + 9);
+        let to = Scratch::new("hole");
+        let (code, said) = exported(&img, &to);
+        assert_eq!(code, 0, "{said}");
+        assert!(to.read("f") == data);
+        assert_eq!(img.reads(), 7);
+    }
+
+    #[test]
+    fn an_absurd_size_that_the_target_does_not_take_ends_nothing() {
+        for size in [1 << 60, u64::MAX] {
+            let img = || {
+                TestTree::new()
+                    .file("a", b"one")
+                    .file("b", &data(3 * PIECE))
+                    .size_is("b", size)
+                    .file("c", b"three")
+            };
+            let host = Making(no_absurd_size);
+            // nothing is against its size: it is the target that does not take it
+            let to = Scratch::new("absurd");
+            let (code, said) = exported_by(&host, &img(), &to);
+            assert_eq!(code, 3, "{said}");
+            assert_eq!(to.holds(), ["a", "bcm-skipped.txt", "c"]);
+            assert!(list(&to)[0].starts_with("not written: /b: "), "{said}");
+
+            let to = Scratch::new("absurd-doubt");
+            let (code, said) = exported_by(&host, &img().unverified("b"), &to);
+            assert_eq!(code, 6, "{said}");
+            assert_eq!(to.holds(), ["a", "bcm-skipped.txt", "c"]);
+            let why = format!("; its size of {size} bytes may be wrong too, and has no room in");
+            assert!(list(&to)[0].contains(&why), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_file_whose_holes_have_no_room_ends_nothing_and_a_full_disk_does() {
+        let img = TestTree::new()
+            .file("a", b"one")
+            .file("b", &data(PIECE))
+            .size_is("b", 1 << 42)
+            .file("c", &data(PIECE))
+            .file("d", b"four");
+        let to = Scratch::new("no-holes");
+        let full_at = |name: &'static [u8]| {
+            Making(move |at: BorrowedFd<'_>, of: &[u8]| match of == name {
+                true => no_room_at_the_end(at, of),
+                false => System.create(at, of),
+            })
+        };
+        let (code, said) = exported_by(&full_at(b"b.incomplete"), &img, &to);
+        assert_eq!(code, 3, "{said}");
+        assert_eq!(to.holds(), ["a", "bcm-skipped.txt", "c", "d"]);
+        let line = "not written: /b: its size of 4398046511104 bytes has no room in the target: ";
+        assert!(list(&to)[0].starts_with(line), "{said}");
+
+        let to = Scratch::new("no-room-dense");
+        let (code, said) = exported_by(&full_at(b"c.incomplete"), &img, &to);
+        assert_eq!(code, 3, "{said}");
+        assert!(said.contains("Export stopped at /c: "), "{said}");
+    }
+
+    #[test]
+    fn a_rescue_steps_over_what_cannot_be_read_of_a_huge_file() {
+        const HUGE: u64 = 1 << 42;
+        let good = 100 * PIECE + PIECE / 2;
+        for (blind, missing) in [
+            (PIECE..good, (good - PIECE) as u64),
+            // to its end and past it
+            (PIECE..usize::MAX, HUGE - PIECE as u64),
+        ] {
+            let img = TestTree::new()
+                .file_blind("f", &data(110 * PIECE), blind)
+                .size_is("f", HUGE);
+            let to = Scratch::new("blind");
+            let (code, said) = rescued(&img, &to);
+            assert_eq!(code, 6, "{said}");
+            let line = format!("; {missing} of its {HUGE} bytes are missing, ");
+            assert!(said.contains(&line), "{said}");
+            let len = std::fs::metadata(to.0.join("f.incomplete")).unwrap().len();
+            assert_eq!(len, HUGE);
+            assert!(img.reads() < 100, "{}", img.reads());
+        }
     }
 
     #[test]

@@ -30,10 +30,11 @@ from check import esc, unesc  # noqa: E402
 DEFAULT = ("unclean",)  # for every push: its journal is replayed, and it is quick
 CATS = 2  # files that an export did not give, and as many that it gave, read by cat
 SAYS_DAMAGE = (check.OPEN, check.READ)  # the exit codes that say that the image is damaged, or not to be read
-TOO_BIG, NAME = 8, 7  # a size past the limit; a name that the target does not take
+NAME = 7  # a name that the target does not take
+SAYS_READ = (check.READ, check.HOST)  # and of these an answer names what is wrong; ask() lets HOST pass only as limited()
 KILLED = 60  # seconds after its lost+found was made in which the format of an unclean row is surely killed (bti/build.py)
 ZEROES = bytes(check.BLOCK)
-SAID = re.compile(rb"^(?:bcm: )?(not read|not checked|folder not checked|not written|left out|too large|not supported): /(.*)$", re.M)
+SAID = re.compile(rb"^(?:bcm: )?(not read|not checked|folder not checked|not written|left out|not supported): /(.*)$", re.M)
 LAST_WORDS = re.compile(rb"^(?:bcm: )?Export (?:finished|stopped)", re.M)  # crates/bcm/src/ending.rs
 JOURNAL_V1, JOURNAL_V2, MEMBERS_V2 = 0, 9, 11  # fields of the superblock (fs/format.rs)
 
@@ -53,7 +54,9 @@ UNLISTED = "list: missing, and only the sentence on the index says so"
 NOT_FOUND = "cat: not found, and only the sentence on the index says so"
 LISTED = "list: another entry, and only the sentence on the index says so"
 UNCHECKED = "wrong in a file that is named as not checked"
-LIMITED = "the size it claims is past the limit of the output"
+LIMITED = "the size it claims is more than a file may have here"
+TOO_LARGE = re.compile(rb"file too large", re.I)  # what a system says of a write past check.MAX_FILE
+UNWRITTEN = re.compile(rb"^(?:bcm: )?(?:not written: |standard output: ).*$", re.M)
 RECIPES = (UNNAMED, UNLISTED, NOT_FOUND, LISTED, UNCHECKED)  # said to be damaged, but worth a look
 
 # Rows whose superblock has no checksum, so that another field in it cannot be seen. By decision nothing is said of a missing
@@ -182,6 +185,12 @@ def touches(how, ranges):
     return any(start <= bit // 8 < end for bit in how[1] for start, end in ranges)
 
 
+def limited(a):
+    """Whether the answer @a ended with HOST for nothing but files that are larger than a file may be here."""
+    lines = UNWRITTEN.findall(a.err)
+    return a.code == check.HOST and bool(lines) and all(TOO_LARGE.search(line) for line in lines)
+
+
 def spoken(text):
     """path -> what bcm says of it in @text: a set of "not read" and so on. A path can hold ": ", which also ends it, so
     each beginning of a line up to one counts."""
@@ -291,11 +300,11 @@ class Attack:
         self.undecided[what] += 1
         self.example.setdefault(what, ("%s: %s" % (command, text)).rstrip(": "))
 
-    def ask(self, command, *args):
+    def ask(self, command, *args, whole=None):
         """bcm's answer, None if it has none. An image that changed is put right again."""
         try:
             a = self.reader.ask([":".join(self.images) if arg == check.IMAGE else arg for arg in args], self.target.secret,
-                                command != "cat")
+                                command != "cat", whole)
         except check.Crash as e:
             self.fail(e.kind, command, str(e))
             return None
@@ -307,13 +316,13 @@ class Attack:
         self.codes.append(a.code)
         if a.code == check.NOT_FOUND and command == "cat":
             pass  # cat() judges it
-        elif a.code not in (check.OK, TOO_BIG, NAME) + SAYS_DAMAGE:
+        elif a.code not in (check.OK, NAME) + SAYS_DAMAGE and not limited(a):
             self.wrong(command, a, "an exit code that does not say that the image is damaged")
         elif a.code and not a.err:
             self.wrong(command, a, "no message")
         elif a.code == check.OPEN and a.size:
             self.wrong(command, a, "output of a filesystem that was not opened")
-        elif a.code == TOO_BIG:
+        elif a.code == check.HOST:
             self.count(LIMITED, command, check.tail(a.err))
         return a
 
@@ -380,7 +389,7 @@ class Attack:
         missing = said.endswith(MISSING)
         if len(found) > 1 or said and said != check.sentence(n, command == "export", missing):
             self.wrong(command, a, "other words on the index: %r" % found)
-        if said and a.code != check.READ and not (a.code == check.NOT_FOUND and command == "cat"):
+        if said and a.code not in SAYS_READ and not (a.code == check.NOT_FOUND and command == "cat"):
             self.wrong(command, a, "the index is said to be damaged, but not by the exit code")
         if check.NOTE.search(a.err):
             self.wrong(command, a, "a note")
@@ -438,7 +447,7 @@ class Attack:
     def exported(self, command, *options):
         """bcm's answer to an export, what it wrote, and what it says of which path."""
         a = self.ask(command, "export", *options, check.IMAGE, self.out)
-        if a and a.code == check.READ and not LAST_WORDS.search(a.err):
+        if a and a.code in SAYS_READ and not LAST_WORDS.search(a.err):
             self.wrong(command, a, "no last words")
         try:
             got, lists = check.exported(self.out) if os.path.isdir(self.out) else ({}, b"")
@@ -459,7 +468,7 @@ class Attack:
             elif not wrong:
                 continue
             elif "not checked" in named or entry["kind"] == "d" and named:
-                if a.code == check.READ and (said or "not read" in named):
+                if a.code in SAYS_READ and (said or "not read" in named):
                     self.count(UNCHECKED, command, esc(path))
                 else:
                     self.wrong(command, a, "%s: %s: named, but not by the exit code" % (esc(path), ", ".join(wrong)))
@@ -478,9 +487,9 @@ class Attack:
                         self.wrong("export", a, "%s: missing" % esc(path))
                 elif self.older("export", a, path, None):
                     pass
-                elif a.code in (check.OPEN, TOO_BIG):
+                elif a.code == check.OPEN:
                     pass
-                elif a.code == check.READ and said.endswith(MISSING):
+                elif a.code in SAYS_READ and said.endswith(MISSING):
                     self.count(UNNAMED, "export", esc(path))
                 else:
                     self.wrong("export", a, "%s: missing without a word" % esc(path))
@@ -489,8 +498,8 @@ class Attack:
 
     def cat(self, files):
         for path in files:
-            a = self.ask("cat", "cat", check.IMAGE, esc(path))
             want = self.target.truth[path]
+            a = self.ask("cat", "cat", check.IMAGE, esc(path), whole=want["size"])
             if not a:
                 continue
             said = self.index("cat", a)
@@ -498,9 +507,11 @@ class Attack:
                 self.count(NOT_FOUND, "cat", esc(path))
             elif a.code == check.NOT_FOUND and not self.older("cat", a, path, None):
                 self.wrong("cat", a, "%s: it is in the image" % esc(path))
-            if a.sha256 == want["sha256"] or a.code not in (check.OK, check.READ):
+            if a.sha256 == want["sha256"] or a.code not in (check.OK,) + SAYS_READ:
                 continue
-            if a.code == check.READ and (said or not self.whole(a)):
+            if a.code == check.HOST and a.padded == want["sha256"]:
+                continue  # all of it, and the zeroes of a size that is too large
+            if a.code in SAYS_READ and (said or not self.whole(a)):
                 continue
             if not self.older("cat", a, path, dict(want, size=a.size, sha256=a.sha256)):
                 self.wrong("cat", a, "%s: other content, %d bytes" % (esc(path), a.size))

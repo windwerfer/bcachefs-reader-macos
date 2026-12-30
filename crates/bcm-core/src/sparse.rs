@@ -10,6 +10,9 @@ use std::io::{Seek, SeekFrom, Write};
 /// The unit a run of zeroes is skipped in: the page and the usual cluster.
 pub const BLOCK: usize = 4096;
 
+/// The longest file that a system has a length for.
+const MAX_LEN: u64 = i64::MAX as u64;
+
 pub struct SparseFile {
     file: File,
     len: u64,
@@ -30,6 +33,14 @@ impl SparseFile {
             }
             self.len += block.len() as u64;
         }
+        Ok(())
+    }
+
+    /// @len zeroes at the end of what was written so far; that takes no time, however many.
+    pub fn skip(&mut self, len: u64) -> std::io::Result<()> {
+        let end = self.len.checked_add(len).filter(|&end| end <= MAX_LEN);
+        self.len = end.ok_or(std::io::ErrorKind::FileTooLarge)?;
+        self.file.seek(SeekFrom::Start(self.len))?;
         Ok(())
     }
 
@@ -81,6 +92,25 @@ mod tests {
             want[hole * BLOCK..][..BLOCK].fill(0xff);
         }
         assert!(std::fs::read(&path).unwrap() == want);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_hole_of_any_size_takes_no_time() {
+        let path = scratch("hole");
+        let mut f = SparseFile::new(File::create(&path).unwrap());
+        f.write(b"start").unwrap();
+        f.skip(3 * BLOCK as u64).unwrap();
+        f.skip(1).unwrap();
+        f.write(b"end").unwrap();
+        f.skip(2).unwrap();
+        for more in [MAX_LEN, u64::MAX] {
+            let e = f.skip(more).unwrap_err();
+            assert_eq!(e.kind(), std::io::ErrorKind::FileTooLarge);
+        }
+        drop(f.finish().unwrap());
+        let want = [&b"start"[..], &[0; 3 * BLOCK + 1], b"end", &[0; 2]].concat();
+        assert_eq!(std::fs::read(&path).unwrap(), want);
         std::fs::remove_file(&path).unwrap();
     }
 

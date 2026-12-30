@@ -28,9 +28,8 @@ pub struct Planned {
     pub listed: Option<Kind>,
     /// What there is against the entry itself.
     pub entry: Evidence,
-    /// How many of the entries that are not left out are below it.
+    /// How many of the entries are below it.
     pub inside: u64,
-    left_out: bool,
 }
 
 pub struct Plan {
@@ -51,7 +50,6 @@ impl Plan {
             listed: None,
             entry: Evidence::default(),
             inside: 0,
-            left_out: false,
         };
         Plan {
             all: vec![top],
@@ -74,7 +72,6 @@ impl Plan {
             listed: e.listed,
             entry: e.entry.clone(),
             inside: 0,
-            left_out: false,
         });
         Ok(())
     }
@@ -84,23 +81,17 @@ impl Plan {
         &self.all[nth]
     }
 
-    /// All but the top and what is left out, each after the directory it is in.
+    /// All but the top, each after the directory it is in.
     pub fn entries(&self) -> impl Iterator<Item = &Planned> {
-        self.all.iter().skip(1).filter(|e| !e.left_out)
-    }
-
-    pub fn leave_out(&mut self, nth: usize) {
-        self.all[nth].left_out = true;
+        self.all.iter().skip(1)
     }
 
     /// Counts what is inside each directory.
     pub fn count(&mut self) {
         for nth in (1..self.all.len()).rev() {
             let e = &self.all[nth];
-            if !e.left_out {
-                let (above, with_it) = (e.above, e.inside + 1);
-                self.all[above].inside += with_it;
-            }
+            let (above, with_it) = (e.above, e.inside + 1);
+            self.all[above].inside += with_it;
         }
     }
 
@@ -153,7 +144,7 @@ mod tests {
             .dir("z")
             .loop_to("z/again", "b")
             .file("z/f", b"1");
-        let (mut plan, paths) = planned(&img);
+        let (plan, paths) = planned(&img);
         assert_eq!(paths.len(), 9);
         let put: Vec<_> = plan.entries().map(|e| plan.path(e.nth)).collect();
         assert_eq!(put, paths);
@@ -166,9 +157,6 @@ mod tests {
         };
         let b = nth(&plan, b"b");
         assert_eq!(plan.get(b).inside, 2);
-        let f = nth(&plan, b"b/c/f");
-        plan.leave_out(f);
-        assert_eq!(plan.entries().count(), 8);
     }
 
     #[test]

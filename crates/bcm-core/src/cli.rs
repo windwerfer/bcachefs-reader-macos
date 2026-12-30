@@ -15,8 +15,8 @@ Reads a bcachefs image file, read-only.
 
   bcm show-super <image>              the superblock
   bcm list [-R] <image> [path]        a directory's entries (-R: the whole tree below it)
-  bcm cat [limit] <image> <path>      a file's contents, to stdout
-  bcm export [limit] [--rescue [--all]] <image> <dir> [path]
+  bcm cat <image> <path>              a file's contents, to stdout
+  bcm export [--rescue [--all]] <image> <dir> [path]
                                       the tree below path (default: all), into dir
   bcm subvolumes <image>              every subvolume and snapshot: ID, flags,
                                       the subvolume it was made from, the one
@@ -26,17 +26,15 @@ Reads a bcachefs image file, read-only.
                                       Ctrl-C or until it is ejected
   bcm version
 
-limit: --max-output BYTES (default 64 GiB) or --no-limit: the most cat or export
-writes, counting holes; past it nothing is written. Of a damaged image export
-leaves out a file that is larger alone, as its size may be the damage, and names
-it. With --rescue alone only what is saved counts. Export writes holes and
-zero blocks sparse where the host can.
-
 Export replaces nothing in dir: a file or link that is there already is left as it is, a
 folder that is there gets what it lacks. So after an interrupted export the same command
 copies the rest. The end says how many files were there, and how many of them have a
 different size or date; the list names them. No content is compared, and none of this
-changes the exit code. A full disk ends an export.
+changes the exit code.
+
+Export writes holes and zero blocks sparse where the host can, and cat gives holes as
+zeroes. A full disk ends an export. A file with holes whose size has no room in dir, or is
+more than its disk takes, is left out alone and named: damage can claim any size.
 
 What a damaged image does not give is left out: list and export name it on
 stderr (the first 100) and exit with 6. Export ends with how many files it copied and
@@ -87,15 +85,10 @@ if one is missing a note says so, as the others can be an old state. Paths insid
 are /-separated; write a byte as \\xHH and a backslash as \\\\.
 Exit codes: 0 ok, 2 usage, 3 host I/O, 4 image refused, 5 not found, 6 read error,
 or the image is damaged (stderr says so), 7 export left out a
-name that the target does not take, or mount a symlink, 8 over the output limit: nothing
-written, or more files and folders than bcm holds in memory (some millions): export or list
-the directories one at a time.
+name that the target does not take, or mount a symlink, 8 more files and folders than bcm
+holds in memory (some millions): export or list the directories one at a time.
 If several apply: that of the error that ended the command early; else 3, a file that
 could not be written; else 6; else 7.";
-
-/// What cat or export may write without --max-output: a damaged inode can
-/// claim an exabyte, and its holes would be written out as zeroes.
-pub const DEFAULT_MAX_OUTPUT: u64 = 64 << 30;
 
 /// The filesystem a command reads, and what unlocks it.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -128,13 +121,11 @@ pub enum Command {
     Cat {
         source: Source,
         path: Vec<Vec<u8>>,
-        max_output: u64,
     },
     Export {
         source: Source,
         dir: PathBuf,
         path: Vec<Vec<u8>>,
-        max_output: u64,
         rescue: bool,
         all: bool,
     },
@@ -177,14 +168,13 @@ pub fn parse(args: &[OsString]) -> Result<Command> {
         return Ok(Command::Help);
     };
     let cmd = cmd.to_str().unwrap_or("");
-    let limited = matches!(cmd, "cat" | "export");
     let reads_image = matches!(
         cmd,
         "show-super" | "list" | "cat" | "export" | "subvolumes" | "mount"
     );
     let (mut recursive, mut rescue, mut all) = (false, false, false);
     let mut way = Way::default();
-    let (mut max_output, mut passphrase_file) = (DEFAULT_MAX_OUTPUT, None);
+    let mut passphrase_file = None;
     let mut args = rest.iter();
     let mut rest: Vec<&OsString> = Vec::new();
     while let Some(a) = args.next() {
@@ -193,13 +183,6 @@ pub fn parse(args: &[OsString]) -> Result<Command> {
             Some("--rescue") if cmd == "export" => rescue = true,
             Some("--all") if cmd == "export" => all = true,
             Some("--finder-name") if cmd == "mount" => way = Way::Named,
-            Some("--no-limit") if limited => max_output = u64::MAX,
-            Some("--max-output") if limited => {
-                let v = args.next().and_then(|v| v.to_str());
-                max_output = v
-                    .and_then(|v| v.parse().ok())
-                    .ok_or_else(|| usage(format!("--max-output needs a byte count, not {v:?}")))?;
-            }
             Some("--passphrase-file") if reads_image => {
                 let file = args
                     .next()
@@ -237,13 +220,11 @@ pub fn parse(args: &[OsString]) -> Result<Command> {
         ("cat", 2) => Ok(Command::Cat {
             source: source(),
             path: path(1)?,
-            max_output,
         }),
         ("export", 2 | 3) => Ok(Command::Export {
             source: source(),
             dir: PathBuf::from(rest[1]),
             path: path(2)?,
-            max_output,
             rescue,
             all,
         }),
@@ -319,8 +300,7 @@ mod tests {
             parsed(&["cat", "a.img", "x/\\xff\\\\y"]),
             Ok(Command::Cat {
                 source: image("a.img"),
-                path: vec![b"x".to_vec(), b"\xff\\y".to_vec()],
-                max_output: DEFAULT_MAX_OUTPUT
+                path: vec![b"x".to_vec(), b"\xff\\y".to_vec()]
             })
         );
         assert_eq!(
@@ -335,7 +315,6 @@ mod tests {
                 source: image("a.img"),
                 dir: "out".into(),
                 path: vec![],
-                max_output: DEFAULT_MAX_OUTPUT,
                 rescue: false,
                 all: false
             })
@@ -411,29 +390,6 @@ mod tests {
     }
 
     #[test]
-    fn output_limits() {
-        let max = |a: &[&str]| match parsed(a) {
-            Ok(Command::Cat { max_output, .. } | Command::Export { max_output, .. }) => {
-                Some(max_output)
-            }
-            _ => None,
-        };
-        assert_eq!(max(&["cat", "--max-output", "10", "a.img", "p"]), Some(10));
-        assert_eq!(
-            max(&["export", "a.img", "out", "--no-limit"]),
-            Some(u64::MAX)
-        );
-        for a in [
-            &["cat", "--max-output", "a.img", "p"][..],
-            &["cat", "a.img", "p", "--max-output"],
-            &["cat", "--max-output", "-1", "a.img", "p"],
-            &["list", "--no-limit", "a.img"],
-        ] {
-            assert_eq!(parsed(a).unwrap_err().class, Class::Usage, "{a:?}");
-        }
-    }
-
-    #[test]
     fn mistakes_are_usage_errors() {
         for a in [
             &["nope"][..],
@@ -444,6 +400,8 @@ mod tests {
             &["list", "--finder-name", "a.img"],
             &["cat", "--rescue", "a.img", "p"],
             &["cat", "--all", "a.img", "p"],
+            &["cat", "--no-limit", "a.img", "p"],
+            &["export", "--max-output", "10", "a.img", "out"],
             &["cat", "a.img", "a/../b"],
             &["cat", "a.img", "bad\\q"],
             &["version", "x"],

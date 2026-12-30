@@ -41,7 +41,7 @@ use mount::Mount;
 use report::Report;
 use std::ffi::OsString;
 use std::io::Write;
-use walk::{Tree, below, doubted, follow, kind, leaf, mode, of, other_kind, shown, walk};
+use walk::{Tree, below, doubted, follow, kind, leaf, mode, of, other_kind, walk};
 
 const UPSTREAM: &str = include_str!("../../../UPSTREAM");
 
@@ -105,26 +105,17 @@ fn dispatch(c: Command, out: &mut dyn Write, err: &mut dyn Write) -> Result<()> 
         } => reading(&source, err, |img, report| {
             list(img, &path, recursive, out, report)
         }),
-        Command::Cat {
-            source,
-            path,
-            max_output,
-        } => reading(&source, err, |img, report| {
-            cat(img, &path, max_output, out, report)
-        }),
+        Command::Cat { source, path } => {
+            reading(&source, err, |img, report| cat(img, &path, out, report))
+        }
         Command::Export {
             source,
             dir,
             path,
-            max_output,
             rescue,
             all,
         } => reading(&source, err, |img, report| {
-            let how = How {
-                max_output,
-                rescue,
-                all,
-            };
+            let how = How { rescue, all };
             export(img, &System, &path, &dir, how, report)
         }),
         Command::Subvolumes { source } => reading(&source, err, |img, report| {
@@ -248,36 +239,9 @@ fn list(
     })
 }
 
-/// What to do about what a limit refuses, @sizes of an image that is @damaged or
-/// not: past the limit a wrong size would only fill the disk with zeroes.
-fn advice(damaged: bool, sizes: &str) -> String {
-    match damaged {
-        true => format!(
-            "the image is damaged or not all of it was given, so {sizes}, use a larger \
-             --max-output BYTES, or --no-limit"
-        ),
-        false => "raise it with --max-output BYTES, or --no-limit".into(),
-    }
-}
-
-/// Refuses @bytes of output past @max, before anything is written.
-fn within_limit(what: &str, bytes: u64, max: u64, advice: &str) -> Result<()> {
-    if bytes <= max {
-        return Ok(());
-    }
-    Err(Error::new(
-        Class::TooBig,
-        format!(
-            "{what}: {bytes} bytes (holes included), more than the output limit of {max}; \
-             nothing was written ({advice})"
-        ),
-    ))
-}
-
 fn cat(
     img: &dyn Tree,
     path: &[Vec<u8>],
-    max_output: u64,
     out: &mut dyn Write,
     report: &mut Report<'_>,
 ) -> Result<()> {
@@ -285,8 +249,6 @@ fn cat(
     let (inum, bi) = (way.inum, way.inode);
     match kind(&bi).map_err(|e| of(path, e))? {
         Kind::File => {
-            let advice = advice(img.damaged(), "this size may be wrong; if it looks right");
-            within_limit(&shown(path), bi.bi_size, max_output, &advice)?;
             img.read_file((inum, &bi), &mut |d| write_out(out, d))?;
             let evidence = img.evidence((inum, &bi)).and(way.entries);
             evidence.refused().map_err(|e| of(path, e))?;
@@ -320,19 +282,8 @@ mod tests {
     use test_tree::TestTree;
 
     /// cat() of @path of @img to @out, what it notes left out.
-    fn cat_to(
-        img: &TestTree,
-        path: &[Vec<u8>],
-        max_output: u64,
-        out: &mut dyn Write,
-    ) -> Result<()> {
-        cat(
-            img,
-            path,
-            max_output,
-            out,
-            &mut Report::new(&mut Vec::new()),
-        )
+    fn cat_to(img: &TestTree, path: &[Vec<u8>], out: &mut dyn Write) -> Result<()> {
+        cat(img, path, out, &mut Report::new(&mut Vec::new()))
     }
 
     /// @img listed whole: the exit code, stdout's last columns, and stderr.
@@ -420,7 +371,7 @@ mod tests {
         let path = |p: &str| p.split('/').map(|c| c.into()).collect::<Vec<Vec<u8>>>();
         let cat = |p| {
             let mut out = Vec::new();
-            let (code, _) = ended(|report| cat(&img, &path(p), 9, &mut out, report));
+            let (code, _) = ended(|report| cat(&img, &path(p), &mut out, report));
             (code, out)
         };
         let one = || b"1".to_vec();
@@ -447,7 +398,7 @@ mod tests {
         assert_eq!(said, format!("bcm: {}\n", ONE.replace("1 file", "2 files")));
         for path in [&[b"f".to_vec()][..], &[b"d".to_vec(), b"f".to_vec()]] {
             let mut out = Vec::new();
-            let (code, said) = ended(|report| cat(&img, path, 9, &mut out, report));
+            let (code, said) = ended(|report| cat(&img, path, &mut out, report));
             assert_eq!((code, &out[..]), (6, &b"1"[..]), "{said}");
         }
     }
@@ -463,9 +414,9 @@ mod tests {
         assert!(said.contains("bcm: not read: /f: a change in the middle of it was cut off"));
 
         let mut out = Vec::new();
-        let e = cat_to(&img, &[b"f".to_vec()], 9, &mut out).unwrap_err();
+        let e = cat_to(&img, &[b"f".to_vec()], &mut out).unwrap_err();
         assert_eq!((e.class, &out[..]), (Class::Read, &b"12"[..]));
-        assert_eq!(cat_to(&img, &[b"g".to_vec()], 9, &mut out), Ok(()));
+        assert_eq!(cat_to(&img, &[b"g".to_vec()], &mut out), Ok(()));
     }
 
     #[test]
@@ -485,7 +436,7 @@ mod tests {
         let unverified = TestTree::new().file("f", b"12").unverified("f");
         for (img, what) in [(&img, "logged_ops"), (&unverified, "inodes")] {
             let mut out = Vec::new();
-            let (code, said) = ended(|report| cat(img, &f, 9, &mut out, report));
+            let (code, said) = ended(|report| cat(img, &f, &mut out, report));
             assert_eq!((code, &out[..]), (6, &b"12"[..]), "{what}");
             assert_eq!(said, format!("bcm: {ONE}\n"));
         }
@@ -593,7 +544,7 @@ mod tests {
         assert_eq!((code, &*said), (0, ""));
         assert_eq!(out, b"f 0644 2 1.000000000 f\n");
         out.clear();
-        let (code, said) = ended(|report| cat(&img, &[b"f".to_vec()], 2, &mut out, report));
+        let (code, said) = ended(|report| cat(&img, &[b"f".to_vec()], &mut out, report));
         assert_eq!((code, &*said, &out[..]), (0, "", &b"12"[..]));
     }
 
@@ -676,26 +627,5 @@ mod tests {
             assert_eq!(code, Class::HostIo.exit_code(), "{cmd:?}: {err}");
             assert!(err.contains("bcm-test-no-such-image.img"));
         }
-    }
-
-    #[test]
-    fn output_over_the_limit_is_refused() {
-        let img = TestTree::new().file("f", b"12345678901");
-        let cat = |img: &TestTree, max| cat_to(img, &[b"f".to_vec()], max, &mut Vec::new());
-        assert_eq!(cat(&img, 11), Ok(()));
-        let e = cat(&img, 10).unwrap_err();
-        assert_eq!(e.class, Class::TooBig);
-        assert!(
-            e.msg
-                .ends_with("(raise it with --max-output BYTES, or --no-limit)")
-        );
-
-        let e = cat(&img.damaged(), 10).unwrap_err();
-        assert_eq!(e.class, Class::TooBig);
-        assert!(
-            e.msg
-                .contains("this size may be wrong; if it looks right, use a larger ")
-        );
-        assert!(e.msg.ends_with(" --max-output BYTES, or --no-limit)"));
     }
 }

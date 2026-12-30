@@ -20,8 +20,6 @@ pub struct Good {
 #[derive(Default)]
 pub struct Ending {
     pub good: Good,
-    /// Files past the output limit.
-    pub too_large: u64,
     /// Files and links left out, as the target had one of their name.
     pub there: u64,
     /// Those of them that have a size or a date there that is not the image's.
@@ -63,7 +61,7 @@ type Kind = (u64, &'static str, &'static str);
 
 impl Ending {
     fn any_lost(&self) -> bool {
-        self.damaged + self.folders + self.unwritten + self.too_large + self.names != 0
+        self.damaged + self.folders + self.unwritten + self.names != 0
     }
 
     /// The first line of it.
@@ -131,14 +129,6 @@ impl Ending {
                 "of these are not in this folder from an export before",
             );
         }
-        if self.too_large != 0 {
-            text += "\n  ";
-            text += &count(
-                self.too_large,
-                "file left out because of the output limit",
-                "files left out because of the output limit",
-            );
-        }
         self.there(&mut text);
         if self.unsupported != 0 {
             text += "\n  ";
@@ -168,13 +158,6 @@ impl Ending {
             text += &format!(
                 "\nTo save what can be read of the skipped {files}, run it again with --rescue."
             );
-        }
-        if self.too_large != 0 {
-            text += match self.too_large {
-                1 => "\nIf the size of the file left out looks right in the list,",
-                _ => "\nIf the sizes of the files left out look right in the list,",
-            };
-            text += " run it again into an empty folder with --no-limit or a larger --max-output.";
         }
         text
     }
@@ -484,37 +467,6 @@ mod tests {
                 "Export finished. 0 files copied.\n  \
                  2 entries left out with all in them: {kind} their names in the target"
             )
-        );
-    }
-
-    #[test]
-    fn a_file_past_the_limit_is_not_called_damaged() {
-        let mut end = Ending {
-            good: copied(3),
-            too_large: 1,
-            list: listed(),
-            ..Ending::default()
-        };
-        assert_eq!(
-            end.text(State::Damaged, ""),
-            "Export finished with errors.\n  \
-             3 files copied\n  \
-             1 file left out because of the output limit\n  \
-             (list: bcm-skipped.txt)\n\
-             If the size of the file left out looks right in the list, run it again into an empty \
-             folder with --no-limit or a larger --max-output."
-        );
-        (end.too_large, end.damaged) = (2, 1);
-        assert_eq!(
-            end.text(State::Healthy, ""),
-            "Export finished with errors.\n  \
-             3 files copied\n  \
-             1 damaged file skipped\n  \
-             2 files left out because of the output limit\n  \
-             (list: bcm-skipped.txt)\n\
-             To save what can be read of the skipped file, run it again with --rescue.\n\
-             If the sizes of the files left out look right in the list, run it again into an empty \
-             folder with --no-limit or a larger --max-output."
         );
     }
 

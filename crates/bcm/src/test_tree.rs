@@ -52,6 +52,8 @@ struct Node {
     cut_to: Option<u64>,
     /// Where its extents are cannot be read here.
     blind: Range<usize>,
+    /// It has no data here.
+    hole: Range<usize>,
     entries: Vec<(Vec<u8>, u64)>,
     doubtful_names: bool,
     /// What its directory says it is, if not what it is.
@@ -294,6 +296,20 @@ impl TestTree {
         self.add(path, node)
     }
 
+    /// The file @path has no data in @hole.
+    pub fn hole(mut self, path: &str, hole: Range<usize>) -> Self {
+        let file = self.find(path);
+        self.nodes.get_mut(&file).unwrap().hole = hole;
+        self
+    }
+
+    /// The inode of the file @path says that it has @size bytes.
+    pub fn size_is(mut self, path: &str, size: u64) -> Self {
+        let file = self.find(path);
+        self.nodes.get_mut(&file).unwrap().size = size;
+        self
+    }
+
     /// `fs/` lost something of it.
     pub fn damaged(mut self) -> Self {
         self.damaged = true;
@@ -504,7 +520,16 @@ impl Tree for TestTree {
         let range = range.start as usize..range.end as usize;
         let meets = |b: &Range<usize>| b.start < range.end && range.start < b.end;
         unless(node.bad.iter().any(meets), "reading file data")?;
-        Ok(node.data[range].to_vec())
+        let len = range.end - range.start;
+        let mut data: Vec<_> = node
+            .data
+            .iter()
+            .copied()
+            .skip(range.start)
+            .take(len)
+            .collect();
+        data.resize(len, 0);
+        Ok(data)
     }
 
     fn cuts(&self, file: Inode<'_>, range: Range<u64>) -> Option<Vec<u64>> {
@@ -519,7 +544,15 @@ impl Tree for TestTree {
 
     fn data_from(&self, file: Inode<'_>, from: u64) -> Option<u64> {
         let node = &self.nodes[&file.0.inum];
+        let hole = node.hole.start as u64..node.hole.end as u64;
+        let from = if hole.contains(&from) { hole.end } else { from };
         (from < node.data.len() as u64).then_some(from)
+    }
+
+    fn blind_to(&self, file: Inode<'_>, from: u64) -> Option<u64> {
+        let node = &self.nodes[&file.0.inum];
+        let blind = node.blind.start as u64..node.blind.end as u64;
+        blind.contains(&from).then_some(blind.end)
     }
 
     fn evidence(&self, file: Inode<'_>) -> Evidence {
@@ -589,6 +622,10 @@ impl Out for Limited {
         let left = self.room.get().checked_sub(data.len());
         self.room.set(left.ok_or(self.full)?);
         self.out.write(data)
+    }
+
+    fn skip(&mut self, len: u64) -> io::Result<()> {
+        self.out.skip(len)
     }
 
     fn finish(self: Box<Self>) -> io::Result<File> {

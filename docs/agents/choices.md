@@ -2,6 +2,10 @@
 
 Engineering choices agents made on their own, dated, newest first, one or two lines with the reason.
 
+- 2026-12-30: Without an output limit `export` steps over whatever has no data or cannot be read, by extent, as `winbcachefs` does (`blind_to()`,
+  `data_from()`): one extent can claim 2 TiB. What a rescue cannot read is a hole. `cat` writes the zeroes of a hole, as on Linux, however many.
+- 2026-12-30: A full target ends an export only if a file without holes finds it full. One with holes is "not written" alone, exit 3, and the rest is
+  tried: its size may be all that has no room, on a disk that cannot hold holes. So is one of a size that the target never takes.
 - 2026-12-30: A file that is there already has a different date only if it is more than 2 seconds away from the image's (FAT keeps every other second),
   and not one hour, give or take those 2 seconds (FAT keeps local time, which some systems read an hour off after summer time). Of an image's date before
   1980-01-02 or after 2038-01-19 nothing is said, as not every target can hold it, and nothing of a file whose size and date may be damaged.

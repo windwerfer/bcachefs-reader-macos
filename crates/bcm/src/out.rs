@@ -13,6 +13,9 @@ pub trait Out {
     /// @data at the end of what was written so far.
     fn write(&mut self, data: &[u8]) -> io::Result<()>;
 
+    /// @len zeroes there, in no time.
+    fn skip(&mut self, len: u64) -> io::Result<()>;
+
     /// The file, all of it written.
     fn finish(self: Box<Self>) -> io::Result<File>;
 }
@@ -20,6 +23,10 @@ pub trait Out {
 impl Out for SparseFile {
     fn write(&mut self, data: &[u8]) -> io::Result<()> {
         SparseFile::write(self, data)
+    }
+
+    fn skip(&mut self, len: u64) -> io::Result<()> {
+        SparseFile::skip(self, len)
     }
 
     fn finish(self: Box<Self>) -> io::Result<File> {
@@ -30,6 +37,13 @@ impl Out for SparseFile {
 pub fn is_full(e: &io::Error) -> bool {
     use io::ErrorKind::{QuotaExceeded, StorageFull};
     matches!(e.kind(), QuotaExceeded | StorageFull)
+}
+
+/// Whether @e means that a file of that size cannot be there: the disk is full, or never
+/// takes one so large.
+pub fn has_no_room(e: &io::Error) -> bool {
+    use io::ErrorKind::{FileTooLarge, InvalidInput};
+    is_full(e) || matches!(e.kind(), FileTooLarge | InvalidInput)
 }
 
 /// @out, all of it written by @write; closed if that fails, so that it can be

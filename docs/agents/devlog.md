@@ -122,3 +122,5 @@ One short entry per finished piece of work, append-only, oldest first.
   not checked, the shorter file. No exception for a recorded amount that does not fit. Bundles made before need their answers recorded again.
 - 2026-12-30, goal 3: `bcm export` goes on in a folder that holds files: what is there stays, is counted at the end and named in the list, with a word on
   a different size or date. Unit tests on Linux; not yet run on a Mac.
+- 2026-12-30, goal 3: no output limit any more, `--max-output` and `--no-limit` are gone. An absurd size costs `export` what the file's data cost; a target that
+  has no room for it leaves out that file alone. Unit tests on Linux; the images with claimed sizes and the hostile runs are still to be run.

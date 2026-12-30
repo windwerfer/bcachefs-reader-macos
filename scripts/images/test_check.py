@@ -335,7 +335,20 @@ PARTS = "Damaged parts of the index: btrees: %s\n"
 WRONG = {"command": "export", "code": 6, "tree": [READONLY, ["append", "modes/readonly", "x"]]}
 DOUBTED = dict(WRONG, err=ENDED + index(1, True), list="not supported: /special-fifo: x\nnot checked: /modes/readonly: x\n")
 SAVED_ONE = {"command": "rescue", "tree": [["write", "x.incomplete", "x"]]}
+TOO_LARGE = "File too large (os error 27)\n"  # on Linux and on macOS
+TOO_LARGE_CAT = {"command": "cat", "code": 3, "err": "bcm: standard output: " + TOO_LARGE, "out": [r"\Z", ""]}
+UNWRITTEN = dict(GONE, code=3)
+UNWRITTEN_LINE = "bcm: not written: /modes/readonly: out: "
 HOSTILE_LIES = [
+    ("not zeroes after the data", "v1.40-plain", [dict(TOO_LARGE_CAT, bytes="\0" * 4096 + "x")], "cat: exit 3: d0/d1/d2/d3/f0.txt: other content"),
+    ("cat fails on its output", "v1.40-plain", [dict(TOO_LARGE_CAT, err="bcm: standard output: x\n")],
+     "cat: exit 3: an exit code that does not say"),
+    ("a file is not written", "v1.40-plain", [dict(UNWRITTEN, more=UNWRITTEN_LINE + "x\n")],
+     "export: exit 3: an exit code that does not say"),
+    ("one is too large, another not written", "v1.40-plain",
+     [dict(UNWRITTEN, more=UNWRITTEN_LINE + TOO_LARGE + "bcm: not written: /d0: x\n")], "export: exit 3: an exit code that does not say"),
+    ("the limit of the output is gone", "v1.40-plain", [{"command": "cat", "code": 8, "err": "x"}],
+     "cat: exit 8: an exit code that does not say"),
     ("a crash", "v1.40-plain", [{"command": "list", "crash": 1}], "crash: v1.40-plain, image 0, seed "),
     ("an unknown exit code", "v1.40-plain", [{"command": "cat", "code": 101}], "exit code 101"),
     ("a file that is there is not found", "v1.40-plain", [{"command": "cat", "code": 5}], "cat: exit 5: d0/d1/d2/d3/f0.txt: it is in the image"),
@@ -428,8 +441,10 @@ HOSTILE_TRUTHS = [
      "not decided: %s: 2 times" % hostile.NOT_FOUND),
     ("a missing entry of a listing is named", "v1.40-plain",
      [{"command": "list", "code": 6, "err": "bcm: not read: /modes: x\n", "out": [r"^" + FIRST, ""]}], "of memory: damage said 1"),
-    ("a size past the limit", "v1.40-plain", [{"command": "cat", "code": 8, "err": "x", "out": [r"\A.*\Z", ""]}],
+    ("a size past the limit", "v1.40-plain", [dict(TOO_LARGE_CAT, bytes="\0" * 4096)],
      "not decided: %s: 2 times" % hostile.LIMITED),
+    ("a file is too large for the target", "v1.40-plain", [dict(UNWRITTEN, more=UNWRITTEN_LINE + TOO_LARGE)],
+     "not decided: %s: 1 times" % hostile.LIMITED),
 ]
 
 

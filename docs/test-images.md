@@ -42,7 +42,7 @@ them. A bundle holds answers only if every check passed when it was made; withou
 | encrypted | nothing without the right passphrase, which no message prints |
 
 After **every run** of `bcm` each image file must have the SHA-256 it had before. A run has a time limit
-(`--limit`, 120 seconds), a pipe as its stdin, and may not write a file over 256 MiB. An exit code that `bcm` does not define
+(`--limit`, 120 seconds), a pipe as its stdin, and may not write a file over 256 MiB: a write past that fails. An exit code that `bcm` does not define
 is a crash. How often `bcm` was run for each command is recorded too: if a check is left out elsewhere, that
 fails. The number depends on the images, as the killed `format` leaves another number of files each time. Images are unpacked one row at a time and read in blocks.
 
@@ -101,7 +101,7 @@ Each copy is asked with `show-super`, `list -R`, `subvolumes`, `export`, `export
 the export did not give and two that it gave. **A failure is:**
 
 - a crash, a signal, an exit code that `bcm` does not define, a hang, too much memory, or a change of the damaged image, looked
-  for after every run; exit code 2, 3 or 5 (not found), which do not say that the image is damaged; an error without a message; an export with exit code 6 and without its last words;
+  for after every run; exit code 2, 3, 5 (not found) or 8, which do not say that the image is damaged, but for the last line of the table; an error without a message; an export with exit code 6 and without its last words;
 - **with exit code 0:** any answer that is not the undamaged image's, named on stderr or not, or a file that is missing;
 - **with any exit code:** a file or folder under its real name that is not right, or not in the image, unless the list names it as not
   checked, the sentence on the damaged index gives the number of such lines, and the exit code is 6; a file under its real name that is
@@ -118,7 +118,7 @@ the export did not give and two that it gave. **A failure is:**
 | another line of `show-super`, exit code 0 | Only in the row `v1.37-empty`, whose superblock has no checksum, and only for a bit changed in one of its copies: nothing is said of a missing checksum ([decision](agents/decisions.md), 2026-12-30) |
 | something missing, or another line in a listing, with only the sentence on the index to say so | it says so for the whole image: which files are missing nobody can know |
 | what is wrong in a file that the list names as not checked | by [decision](agents/decisions.md) of 2026-12-29 it is copied |
-| a size past the output limit | exit code 8: the size may be right |
+| a size of more than 256 MiB, exit code 3 | the size may be right. Only if each file that is not written is "too large"; `cat` must have given the right data and then zeroes |
 
 A file whose recorded amount of data does not fit is given without a word, as on Linux ([G22](gaps.md)). No copy tried so far showed one, so
 there is no exception for it: if one comes up it fails, and gets its row and variant named in `hostile.py`.

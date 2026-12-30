@@ -57,7 +57,7 @@ COMPOSED, DECOMPOSED = "\u00e9".encode(), "e\u0301".encode()  # two spellings of
 SPECIAL = "pcbs"  # the kinds an export leaves out, and counts
 NOT_READ = re.compile(rb"^bcm: not read: /(.*?): ", re.M)
 # a line of an export that names something: on stderr, or without "bcm: " in the list of what is not there
-NAMED = re.compile(rb"^(?:bcm: )?(not read|not checked|folder not checked|not written|left out|too large|not supported): /(.*?): (.*)$", re.M)
+NAMED = re.compile(rb"^(?:bcm: )?(not read|not checked|folder not checked|not written|left out|not supported): /(.*?): (.*)$", re.M)
 UNCHECKED = ("not checked", "folder not checked")  # only in the list; on stderr, one sentence speaks for all of them
 SENTENCE = re.compile(rb"^(?:bcm: )?(Part of the disk's index is damaged.*)$", re.M)  # crates/bcm/src/damage.rs
 DETAILS = re.compile(rb"^Damaged parts of the index: (.*)$", re.M)  # in the list
@@ -80,7 +80,8 @@ OK, OPEN, NOT_FOUND, READ = 0, 4, 5, 6
 OLDER_STATE = b"The newest changes on this disk are damaged and were left out."  # crates/bcm/src/damage.rs
 UNSAFE = b"This disk was not removed safely. The last changes were cut off and are lost."  # crates/bcm/src/report.rs
 MARKED = b"This disk is marked as having lost data earlier."  # the same
-CLEAN = (OK, 2, 3, OPEN, NOT_FOUND, READ, 7, 8)
+HOST = 3  # the disk it writes to failed, or does not take a file of that size
+CLEAN = (OK, 2, HOST, OPEN, NOT_FOUND, READ, 7, 8)
 
 # Rows that must be refused, or fail: the exit code of every command that opens the filesystem, and its message
 REFUSED = {
@@ -140,7 +141,8 @@ class BadBundle(Exception):
     """The bundle is damaged, incomplete, or not of the pinned generator."""
 
 
-Answer = collections.namedtuple("Answer", "code out err size sha256")  # out: None when only its size and hash count
+# out: None when only its size and hash count; padded: ask()
+Answer = collections.namedtuple("Answer", "code out err size sha256 padded")
 
 
 def tail(err, lines=6):
@@ -153,6 +155,7 @@ def said(err):
 
 
 def limit_files():
+    signal.signal(signal.SIGXFSZ, signal.SIG_IGN)  # a write past it is an error then, as on a disk, and not the end of bcm
     resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_FILE, MAX_FILE))
 
 
@@ -202,9 +205,10 @@ class Reader:
             raise TooMuchMemory("%s: %d MiB of memory, the limit is %d: %s" % (
                 shown, held >> 20, self.memory >> 20, tail(said(err))))
 
-    def ask(self, args, secret=b"", keep=True):
+    def ask(self, args, secret=b"", keep=True, whole=None):
         """@secret on stdin, always a pipe: at a terminal bcm would wait for a passphrase. The output goes through a
-        file, so that a wrong one of any length does no harm; without @keep only its size and hash are taken."""
+        file, so that a wrong one of any length does no harm; without @keep only its size and hash are taken. If it has zeroes and nothing else
+        after its first @whole bytes, the hash of those is taken too."""
         self.asked += 1
         shown = " ".join(os.fsdecode(a) for a in args)
         with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
@@ -225,7 +229,9 @@ class Reader:
             out.seek(0)
             digest = sha256(out)
             out.seek(0)
-            return Answer(p.returncode, out.read() if keep else None, said(err), size, digest)
+            padded = begins(out, whole) if whole is not None and size > whole else None
+            out.seek(0)
+            return Answer(p.returncode, out.read() if keep else None, said(err), size, digest, padded)
 
 
 class Report:
@@ -329,6 +335,12 @@ def read_expected(path, system):
                 out.update({(row, command, difference): reason for row in several.split(",")
                             for command in commands.split(",")})
     return out
+
+
+def begins(f, size):
+    """The hash of the first @size bytes of @f, None if one after them is not zero."""
+    h = hashlib.sha256(f.read(size))
+    return None if any(block.strip(b"\0") for block in iter(lambda: f.read(BLOCK), b"")) else h.hexdigest()
 
 
 def sha256(f):

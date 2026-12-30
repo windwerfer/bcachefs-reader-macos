@@ -57,7 +57,8 @@ changes: bcm reads the state before them and says so, exit code 0. If the newest
 are known to be damaged it leaves them out and says that, exit code 6. --rescue cannot
 bring them back. A file that was being shortened is the shorter one.
 The file that export was writing when it was killed is NAME.incomplete too; the next export
-leaves it there and copies the file anew.
+leaves it there and copies the file anew. The folders that a killed export made keep the date of
+that day, and stay writable for you where they should not be: the next one changes neither.
 
 Export gives files and directories their permissions and the time of their last
 change, but not their owner, nor setuid, setgid and sticky. Symlinks are written as

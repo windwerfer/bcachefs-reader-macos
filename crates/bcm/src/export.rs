@@ -722,8 +722,14 @@ impl<'a> Export<'a> {
         match placed {
             Placed::Made(()) => {
                 self.made.push(e.nth);
-                let there = self.look(&spot).map_err(Failed::Host)?;
-                self.mine(e, &spot, there.id);
+                let path = self.place_of(e.nth);
+                let dir = self.open.open(self.target, &path).map_err(Failed::Host)?;
+                self.mine(e, &spot, id_of(&*dir).map_err(Failed::Host)?);
+                if let Some(mode) = mode_of_folder(e) {
+                    // all but what would close it to us, as a killed export never comes to
+                    // finish_folders(), which tells what fails
+                    let _ = set_mode(&*dir, mode | OPEN);
+                }
                 Ok(())
             }
             Placed::There(there) if there.kind == Some(Kind::Dir) => Ok(()),
@@ -760,14 +766,12 @@ impl<'a> Export<'a> {
         Ok(())
     }
 
-    /// The directories made get their modes and times, now that nothing more is
-    /// made in them: the deepest first, as one can be closed to its owner too. One
-    /// with something against its entry stays the user's alone: its inode may be
-    /// that of another.
+    /// The directories made get their last modes and their times, now that nothing more is
+    /// made in them: the deepest first, as one can be closed to its owner too.
     fn finish_folders(&mut self, report: &mut Report<'_>) {
         for nth in std::mem::take(&mut self.made).into_iter().rev() {
             let e = self.plan.get(nth);
-            if e.entry.verdict().is_some() {
+            if mode_of_folder(e).is_none() {
                 continue;
             }
             match self.open.open(self.target, &self.place_of(nth)) {
@@ -1268,6 +1272,15 @@ fn beside(names: &Names, to: &Spot, name: Vec<u8>) -> Option<Spot> {
 /// Nothing of a file is exported; @say adds to why.
 fn bad<'a>(lost: &Lost, say: impl FnOnce(String) -> String) -> Failed<'a> {
     Failed::Bad(false, say(lost.skipped()))
+}
+
+/// The rights that an export needs in a directory it fills.
+const OPEN: u32 = 0o700;
+
+/// The mode that the directory @e gets. One with something against its entry gets none, and
+/// stays the user's alone: its inode may be that of another.
+fn mode_of_folder(e: &Planned) -> Option<u32> {
+    e.entry.verdict().is_none().then(|| mode(&e.inode))
 }
 
 /// How many names are tried for a part of a file, and for the list of what was
@@ -3349,6 +3362,35 @@ mod tests {
         to.unlock();
         assert_eq!(attributes(&to, "d/closed/f"), (0o755, 1));
         assert!(to.read("d/large") == large);
+    }
+
+    #[test]
+    fn a_folder_has_its_rights_for_others_from_the_start() {
+        let modes = [
+            ("a", 0o755, 0o755),
+            ("b", 0o750, 0o750),
+            ("c", 0o555, 0o755),
+            ("d", 0, 0o700),
+            ("e", 0o3777, 0o777),
+            ("wrong", 0o777, 0o700),
+        ];
+        let img = modes.iter().fold(TestTree::new(), |img, (dir, mode, _)| {
+            let file = format!("{dir}/f");
+            img.dir(dir).perm(dir, *mode).file(&file, b"1")
+        });
+        // what a kill at that moment would leave
+        let met = RefCell::new(Vec::new());
+        let host = Making(
+            |at: BorrowedFd<'_>, name: &[u8]| -> io::Result<Box<dyn Out>> {
+                let dir = File::from(at.try_clone_to_owned()?);
+                met.borrow_mut().push(dir.metadata()?.mode() & 0o7777);
+                System.create(at, name)
+            },
+        );
+        let to = Scratch::new("early-modes");
+        assert_eq!(exported_by(&host, &img.wrong_entry("wrong"), &to).0, 6);
+        let want: Vec<_> = modes.iter().map(|m| m.2).collect();
+        assert_eq!(met.borrow()[..want.len()], want);
     }
 
     #[test]

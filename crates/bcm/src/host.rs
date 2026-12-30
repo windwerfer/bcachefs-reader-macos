@@ -93,7 +93,7 @@ pub trait Host {
         Ok(openat(at, single(name)?, how, Mode::empty())?)
     }
 
-    /// Until its mode is set at the end it is the user's alone.
+    /// Until its mode is set it is the user's alone.
     fn make_dir(&self, at: BorrowedFd<'_>, name: &[u8]) -> io::Result<()> {
         Ok(mkdirat(at, single(name)?, Mode::RWXU)?)
     }

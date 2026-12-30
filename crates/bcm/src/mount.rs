@@ -11,7 +11,7 @@
 //! behind a call is checked by nfs.rs.
 
 use crate::door::{Door, Guard, Held};
-use crate::nfs::{Owner, Root, Server};
+use crate::nfs::{Owner, Server};
 use crate::report::Report;
 use crate::walk::{Tree, host_shown};
 use crate::{host, write_out};
@@ -196,11 +196,8 @@ impl Mount {
             uid: getuid().as_raw(),
             gid: getgid().as_raw(),
         };
-        let (root, look) = match door.is_public() {
-            true => (Root::Attributes, Some(wake)),
-            false => (Root::All, None),
-        };
-        let mut server = Server::new(img, owner, root, door.path(), secret, report);
+        let look = door.is_public().then_some(wake);
+        let mut server = Server::new(img, owner, door.path(), secret, report);
         answer_all(&mut server, &events, look.as_ref())
     }
 }
@@ -568,7 +565,7 @@ mod tests {
         });
         let ended = ended(|report| {
             let owner = Owner { uid: 501, gid: 20 };
-            let mut server = Server::new(&img, owner, Root::All, "/a".into(), [7; 16], report);
+            let mut server = Server::new(&img, owner, "/a".into(), [7; 16], report);
             answer_all(&mut server, &events, look.as_ref())
         });
         client.join().unwrap();

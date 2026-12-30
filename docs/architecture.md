@@ -91,8 +91,8 @@ program -> macOS's NFS client -> door.rs (private socket, or port) -> mount.rs -
   **`bcm/src/door.rs`** has the two ways to the server and who may connect; **`mount.rs`** the threads, `mount_nfs` and `umount`.
   Only the thread that opened the image calls the engine.
 - **Who gets in, the private way (default):** there is no network port. The socket is in a new folder of mode 0700, so only its owner and
-  root can connect. The kernel sends the user of each call; all but the owner and root are refused, which keeps other users out of the mounted
-  folder. A handle has 16 random bytes of this run. The source is `<SOCKET>:/NAME`; Finder's sidebar shows what is before the `:`, so "<".
+  root can connect; macOS's kernel perhaps for anybody ([G82](gaps.md)). It sends the user of each call; all but the owner are refused, root too but for what
+  the kernel asks to mount, which keeps other users out of the mounted folder. A handle has 16 random bytes of this run. The source is `<SOCKET>:/NAME`; Finder's sidebar shows what is before the `:`, so "<".
 - **`--finder-name`:** a port on 127.0.0.1, source `bcachefs:/PORT/NAME`, a second one at the same time `bcachefs 2:/PORT/NAME`. Finder shows
   HOST and in it the last part; the port only keeps two mounts from being called the same. Every user can connect, and
   [macOS tells everyone the root's handle](pitfalls.md#mounting-with-macoss-nfs-client). So `door.rs` asks macOS who made each connection

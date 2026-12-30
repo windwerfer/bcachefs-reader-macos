@@ -18,7 +18,7 @@ The dev container, Linux x86_64, debug builds, `scripts/mount-attack.py` with on
 
 - **Private socket and `--finder-name` alike:** the other account is refused the folder, its files, the socket or port, and a mount of its own ("Permission denied"). The same 11 calls get
   their answers at a port without a guard, so a refusal means something. It does learn the root's handle from `nfsstat`; that gives it nothing.
-- **A crowd of its connections at the port** (7,965 and 7,598 made): the owner goes on reading, and a new mount still works.
+- **A crowd of its connections at the port** (7,965 and 7,598 made): a new mount still works. That the owner can read meanwhile was not shown: macOS had it all in its cache.
 - **`bcm` killed:** the guard unmounts at once, and the other account gets the port only when nobody asks there any more.
 
 **Not proved:** how Finder's window shows it (seen only with a stand-in, on the owner's Mac), a Mac that uses other software at `net.inet.tcp.pcblist_n`, other versions of macOS.

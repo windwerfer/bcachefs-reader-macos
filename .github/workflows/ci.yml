@@ -1,6 +1,6 @@
 name: CI
 
-# These computers are free for us, so we use them sparingly (docs/agents/cloud-jobs.md).
+# Finished work passes here on a branch test/TOPIC before it goes to main (docs/agents/cloud-jobs.md).
 on:
   push:
     branches: [main, 'test/**']

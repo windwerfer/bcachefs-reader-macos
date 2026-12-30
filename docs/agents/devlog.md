@@ -126,3 +126,5 @@ One short entry per finished piece of work, append-only, oldest first.
   has no room for it leaves out that file alone. Unit tests on Linux; the images with claimed sizes and the hostile runs are still to be run.
 - 2026-12-30, goal 3: `check.py` exports each row a second time into the same folder and compares: nothing changed, all counted as there already. Tried with
   the stand-in only; bundles made before need their answers recorded again, as each row now takes one run more.
+- 2026-12-30, goal 3: pipes, sockets and devices are a number on the screen and names in the list, as decided: before, up to 100 were named on the screen, and
+  without another loss there was no list. `check.py` expects it. Unit tests on Linux, `test-check.sh` with the stand-in.

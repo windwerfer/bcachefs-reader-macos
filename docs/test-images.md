@@ -69,8 +69,8 @@ There **every** difference from `trust` is a line of `scripts/images/expected.ts
 `list -R` names and leaves out, what `cat` refuses or cannot check, what `export` leaves out and `--rescue` saves. All else must be right,
 with exit code 6 for the whole image. Only what lies in the damaged node is taken from the bundle's `damaged.tsv`.
 
-In these rows and in `trust` an export, with and without `--rescue`, must name exactly what is expected: "not read" and "not
-supported" on stderr and in its list, "not checked" and "folder not checked" only in the list. Its last words must give the
+In these rows and in `trust` an export, with and without `--rescue`, must name exactly what is expected: "not read" on stderr and
+in its list, "not supported", "not checked" and "folder not checked" only in the list. Its last words must give the
 right numbers; that of the files not checked is the number of their lines in the list. What is not compared:
 [G26](gaps.md).
 

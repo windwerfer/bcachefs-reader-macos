@@ -61,7 +61,8 @@ Export gives files and directories their permissions and the time of their last
 change, but not their owner, nor setuid, setgid and sticky. Symlinks are written as
 they are, wherever they lead, and never followed. Each name of a file with several
 hard links becomes a file of its own. Pipes, sockets and devices are left out and
-counted. Extended attributes are not copied, and nothing says which files had some.
+counted, and the list names them. Extended attributes are not copied, and nothing says
+which files had some.
 A name that dir's disk does not take, or takes for the same as one before it (README
 and Readme on most Macs), is left out, a directory with all in it. It is named, never
 changed, and the rest is exported: exit code 7.

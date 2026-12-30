@@ -130,11 +130,8 @@ impl Kept {
         first[group].add(named, &mut self.bytes);
     }
 
-    /// Whether anything is named that needs a list: the first ones that are not
-    /// supported were said.
-    fn needs_list(&self) -> bool {
-        let mut groups = self.groups.iter().enumerate();
-        groups.any(|(n, g)| n != UNSUPPORTED && g.all != 0)
+    fn is_empty(&self) -> bool {
+        self.groups.iter().all(|g| g.all == 0)
     }
 
     /// What is kept, in the order of the list.
@@ -220,7 +217,7 @@ impl<'a> Report<'a> {
     /// @path of the image cannot be read, or not whole.
     pub fn unread(&mut self, path: &str, why: impl Display) {
         self.unread += 1;
-        self.name("not read", self.unread, path, why, LOST);
+        self.name("not read", self.unread, path, why);
     }
 
     /// The file @path of the image is damaged, and what could be read of it was @kept or not.
@@ -233,37 +230,38 @@ impl<'a> Report<'a> {
     /// how many there are, and only the list of an export names them.
     pub fn unchecked(&mut self, path: &str, why: impl Display) {
         self.unchecked += 1;
-        self.list("not checked", path, why);
+        self.list(UNVERIFIED, "not checked", path, why);
     }
 
     /// The same of the directory @path.
     pub fn unchecked_folder(&mut self, path: &str, why: impl Display) {
         self.unchecked_folders += 1;
-        self.list("folder not checked", path, why);
+        self.list(UNVERIFIED, "folder not checked", path, why);
     }
 
-    fn list(&mut self, what: &'static str, path: &str, why: impl Display) {
+    fn list(&mut self, group: usize, what: &'static str, path: &str, why: impl Display) {
         if let Some(kept) = &mut self.kept {
-            kept.add(UNVERIFIED, Named::new(what, path, why));
+            kept.add(group, Named::new(what, path, why));
         }
     }
 
     /// @path of the image was not written to the host, or not whole.
     pub fn unwritten(&mut self, path: &str, why: impl Display) {
         self.unwritten += 1;
-        self.name("not written", self.unwritten, path, why, LOST);
+        self.name("not written", self.unwritten, path, why);
     }
 
     /// The host cannot hold @path of the image under its name, or cannot give it whole.
     pub fn refused_name(&mut self, path: &str, why: impl Display) {
         self.names += 1;
-        self.name("left out", self.names, path, why, LOST);
+        self.name("left out", self.names, path, why);
     }
 
-    /// @path of the image is of a kind that is not exported: no error.
+    /// @path of the image is of a kind that is not exported: no error. The end says how many
+    /// there are, and only the list names them.
     pub fn unsupported(&mut self, path: &str, why: impl Display) {
         self.unsupported += 1;
-        self.name("not supported", self.unsupported, path, why, UNSUPPORTED);
+        self.list(UNSUPPORTED, "not supported", path, why);
     }
 
     /// The entry @path of the image is left out, as its name was @taken in the target: no
@@ -279,17 +277,15 @@ impl<'a> Report<'a> {
             _ => self.there += 1,
         }
         self.differ += u64::from(matches!(taken, Taken::Differs(_)));
-        if let Some(kept) = &mut self.kept {
-            let why = format!("left as it is{why}{more}");
-            kept.add(group, Named::new("there already", path, why));
-        }
+        let why = format!("left as it is{why}{more}");
+        self.list(group, "there already", path, why);
     }
 
-    fn name(&mut self, what: &'static str, nth: u64, path: &str, why: impl Display, group: usize) {
+    fn name(&mut self, what: &'static str, nth: u64, path: &str, why: impl Display) {
         let named = Named::new(what, path, why);
         self.first_ones(nth, &named);
         if let Some(kept) = &mut self.kept {
-            kept.add(group, named);
+            kept.add(LOST, named);
         }
     }
 
@@ -320,7 +316,7 @@ impl<'a> Report<'a> {
         write_list: impl FnOnce(&str) -> Result<String>,
     ) {
         let kept = self.kept.take().unwrap_or_default();
-        let list = (kept.needs_list()).then(|| {
+        let list = (!kept.is_empty()).then(|| {
             let stop = stopped.as_ref().map(|path| {
                 format!(
                     "The export stopped at {path}: what comes after it is not listed; \

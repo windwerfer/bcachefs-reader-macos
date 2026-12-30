@@ -63,16 +63,16 @@ def write_list(out, text, details):
     """The list of what is not there or not checked: all @text names, without `bcm: `, after the @details of the index."""
     lines = [details] * bool(details) + [
         line[5:] for line in text.splitlines(True) if re.match("bcm: (folder )?not (read|checked|supported): /", line)]
-    if any(not line.startswith("not supported") for line in lines):
+    if lines:
         with open(os.path.join(out, "bcm-skipped.txt"), "w", encoding="utf-8") as f:
             f.writelines(lines)
 
 
 def in_short(text):
-    """@text with no more than 100 lines about files of one kind, and none about what could not be checked."""
+    """@text with no more than 100 lines about files of one kind, and none about what only the list names."""
     seen, out = {}, []
     for line in text.splitlines(True):
-        if re.match("bcm: (folder )?not checked: ", line):
+        if re.match("bcm: (folder )?not (checked|supported): ", line):
             continue
         what = line[:12]
         seen[what] = seen.get(what, 0) + (line[:9] == "bcm: not ")

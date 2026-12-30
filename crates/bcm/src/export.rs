@@ -1509,7 +1509,9 @@ mod tests {
             let to = Scratch::new("special");
             let (got, said) = exported(&img, &to);
             assert_eq!(got, code, "{said}");
-            assert!(said.contains("bcm: not supported: /p: a special file\n"));
+            assert!(!said.contains("/p"), "{said}");
+            let named = "not supported: /p: a special file".to_owned();
+            assert!(list(&to).contains(&named), "{said}");
             assert!(
                 said.contains("\n  1 special file (a pipe, socket or device) left out"),
                 "{said}"
@@ -2833,12 +2835,13 @@ mod tests {
         assert_eq!(
             lines(&said),
             [
-                "not supported: /p: a special file",
                 "Export finished. 1 file copied.",
                 "  1 special file (a pipe, socket or device) left out",
+                "  (list: bcm-skipped.txt)",
             ]
         );
-        assert_eq!(to.holds(), ["a"]);
+        assert_eq!(to.holds(), ["a", "bcm-skipped.txt"]);
+        assert_eq!(list(&to), ["not supported: /p: a special file"]);
     }
 
     #[test]

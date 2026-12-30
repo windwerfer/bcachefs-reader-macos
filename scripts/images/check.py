@@ -58,6 +58,7 @@ SPECIAL = "pcbs"  # the kinds an export leaves out, and counts
 NOT_READ = re.compile(rb"^bcm: not read: /(.*?): ", re.M)
 # a line of an export that names something: on stderr, or without "bcm: " in the list of what is not there
 NAMED = re.compile(rb"^(?:bcm: )?(not read|not checked|folder not checked|not written|left out|not supported): /(.*?): (.*)$", re.M)
+LISTED_ONLY = ("not checked", "folder not checked", "not supported")  # never on stderr: the last words count them
 UNCHECKED = ("not checked", "folder not checked")  # only in the list; on stderr, one sentence speaks for all of them
 SENTENCE = re.compile(rb"^(?:bcm: )?(Part of the disk's index is damaged.*)$", re.M)  # crates/bcm/src/damage.rs
 DETAILS = re.compile(rb"^Damaged parts of the index: (.*)$", re.M)  # in the list
@@ -889,17 +890,17 @@ class Row:
 
     def named(self, command, err, lists):
         """What an export of one of RESCUED names, on stderr and in its list: the same in both, and exactly what is
-        expected. In a damaged node that is all in it. What could not be checked is only in the list, also if it was not
+        expected. In a damaged node that is all in it. LISTED_ONLY is only in the list, what could not be checked also if it was not
         asked for (--rescue)."""
         said, in_list = named(err), named(lists)
         both = said | in_list
         many = {what for what, n in collections.Counter(what for what, _ in both).items() if n > MAX_NAMED}
-        silent = {(what, p) for what, p in both - said if what not in many and what not in UNCHECKED}
-        for where, lacking in (("on stderr", silent), ("in the list", both - in_list if self.damaged else ())):
+        silent = {(what, p) for what, p in both - said if what not in many and what not in LISTED_ONLY}
+        for where, lacking in (("on stderr", silent), ("in the list", both - in_list)):
             for what, path in sorted(lacking):
                 self.differs(command, "%s: %s: not %s" % (what, esc(path), where))
         for what, path in sorted(said):
-            if what in UNCHECKED:
+            if what in LISTED_ONLY:
                 self.differs(command, "%s: %s: on stderr" % (what, esc(path)))
         want = {("folder not checked", p) for p in self.in_node.difference(self.files_in_node)}
         want |= {("not checked", p) for p in self.files_in_node}

@@ -182,6 +182,15 @@ tree() {
     done | sort
 }
 
+# other_names FOLDER: what has another name in this export than in the image, by bcm's list, sorted
+# shellcheck disable=SC2317 # called through limited()
+other_names() {
+  local list
+  for list in "$1"/bcm-skipped*.txt; do
+    [[ ! -e "$list" ]] || sed -n '/^other name: /p' "$list"
+  done | sort
+}
+
 # shellcheck disable=SC2317 # called through limited()
 digest() { shasum -a 256 < "$1"; }
 
@@ -244,15 +253,17 @@ files_read() {
 }
 
 exported() {
-  local to=$WORK/export want=$WANT/export
-  # On a disk that tells README from Readme more names can be written.
-  [[ -z "$HEEDS_CASE" ]] || want=$WANT/export-case
+  local to=$WORK/export case=''
+  # On a disk that tells README from Readme fewer names are changed.
+  [[ -z "$HEEDS_CASE" ]] || case=-case
   mkdir "$to"
   limited "$OUT" "$ERR" "$BCM" export "$IMAGE" "$to"
   if ended "$NAME: export" "$EXPORT_CODE"; then
     names_refused "$NAME: export"
     limited "$OUT" "$ERR" tree "$to"
-    if ended "$NAME: read the exported files" 0; then same "$NAME: export, every file" "$want"; fi
+    if ended "$NAME: read the exported files" 0; then same "$NAME: export, every file" "$WANT/export$case"; fi
+    limited "$OUT" "$ERR" other_names "$to"
+    if ended "$NAME: read the list of the export" 0; then same "$NAME: export, other names" "$WANT/names$case"; fi
   fi
   remove "$to"
 }

@@ -354,7 +354,9 @@ TOO_LARGE = "File too large (os error 27)\n"  # on Linux and on macOS
 TOO_LARGE_CAT = {"command": "cat", "code": 3, "err": "bcm: standard output: " + TOO_LARGE, "out": [r"\Z", ""]}
 UNWRITTEN = dict(GONE, code=3)
 UNWRITTEN_LINE = "bcm: not written: /modes/readonly: out: "
+OTHER_NAME = {"command": "export", "tree": [["rename unseen", "modes/readonly", "readonly (2)"]]}
 HOSTILE_LIES = [
+    ("a file has another name, and nothing says so", "v1.40-plain", [OTHER_NAME], "modes/readonly: missing without a word"),
     ("not zeroes after the data", "v1.40-plain", [dict(TOO_LARGE_CAT, bytes="\0" * 4096 + "x")], "cat: exit 3: d0/d1/d2/d3/f0.txt: other content"),
     ("cat fails on its output", "v1.40-plain", [dict(TOO_LARGE_CAT, err="bcm: standard output: x\n")],
      "cat: exit 3: an exit code that does not say"),
@@ -446,6 +448,8 @@ HOSTILE_TRUTHS = [
     ("a file is missing, and files may be", "v1.40-plain",
      [dict(GONE, code=6, err=ENDED + index(missing=True), list=PARTS % "extents, inodes")],
      "not decided: %s: 1 times in 1 variants, first in: v1.40-plain, image 0" % hostile.UNNAMED),
+    ("a file has another name, and the list says so", "v1.40-plain",
+     [dict(OTHER_NAME, list="other name: /modes/readonly -> modes/readonly (2)\n")], "of memory: right 1"),
     ("wrong data in a file not checked", "v1.40-plain", [DOUBTED], "not decided: %s: 1 times" % hostile.UNCHECKED),
     ("a listing of a damaged index", "v1.40-plain",
      [{"command": "list", "code": 6, "err": index(3), "out": ["-> nowhere", "-> x"]}], "not decided: " + hostile.LISTED),
@@ -1013,16 +1017,18 @@ class Test(unittest.TestCase):
         self.assert_fails("no such row", self.check("--row", "nothing"))
 
     def test_a_mac(self):
-        """What a Mac's volume does not take (expected.tsv), on a stand-in that leaves it out."""
-        left_out = {"command": "export", "code": 7, "tree": [
-                        ["unlink unseen", "n/" + name] for name in (r"bad-utf8-\xff\xfe", r"trunc-\xe2\x82", "Readme")],
-                    "err": "left out: /n/bad-utf8-\\xff\\xfe /n/trunc-\\xe2\\x82 /n/Readme\n  20 files copied\n"}
+        """What a Mac's volume does not take (expected.tsv), on a stand-in that gives it another name."""
+        new = {r"bad-utf8-\xff\xfe": "bad-utf8-__", r"trunc-\xe2\x82": "trunc-__", "Readme": "Readme (2)"}
+        names = "".join("other name: /n/%s -> n/%s\n" % pair for pair in new.items())
+        count = "  3 files have another name here than on the disk\n"
+        renamed = {"command": "export", "more": count, "list": names,
+                   "tree": [["rename unseen", "n/" + name, to] for name, to in new.items()]}
         row = ("--row", "names", "--export")
         volume = [key[2] for key in check.read_expected(os.path.join(HERE, "expected.tsv"), "macos") if key[0] == "*"]
         self.assertEqual(len(volume), 4)
-        again = {"command": "export again", "code": 7}
-        self.lie(left_out, again)
-        self.assert_fails("missing n/Readme", self.check_quickly(*row))
+        again = {"command": "export again", "more": count, "list": names}
+        self.lie(renamed, again)
+        self.assert_fails("export: other name: n/Readme -> n/Readme\\x20(2)", self.check_quickly(*row))
         with mock.patch.object(check, "SYSTEM", "macos"):
             with mock.patch.object(check, "volume", return_value=volume):
                 code, out = self.check_quickly(*row)
@@ -1031,9 +1037,23 @@ class Test(unittest.TestCase):
                     self.assertIn("the volume exported to: " + line, out)
                 self.lie()
                 self.assert_fails("names: export: did not occur", self.check_quickly(*row))
-                self.lie(dict(left_out, err="  20 files copied\n"))
-                self.assert_fails("missing without a word: n/Readme", self.check_quickly(*row))
-            self.lie(left_out, again)
+                readme = "other name: /n/Readme -> n/Readme (2)\n"
+                for lie, second, failure in (
+                    (dict(renamed, tree=renamed["tree"] + [["unlink unseen", "n/Readme (2)"]]), again, "missing n/Readme"),
+                    (dict(renamed, tree=renamed["tree"] + [["append", "n/Readme (2)", "x"]]), again, "n/Readme: size image"),
+                    (dict(renamed, list=names.replace(readme, "")), again, "missing without a word: n/Readme"),
+                    (dict(renamed, list=names.replace("Readme (2)", "Readme (3)")), again, "only in bcm: n/Readme\\x20(2)"),
+                    (dict(renamed, list=names + "other name: /n/plain.txt -> n/x\n"), again, "4 lines on other names in the list, and 3"),
+                    (dict(renamed, more=""), again, "files with another name: 0 in the last words, not 3"),
+                    (dict(renamed, code=7), again, "export: exit 7 instead of 0"),
+                    (renamed, dict(again, list=""), "again: its list has not the same other names"),
+                    (renamed, dict(again, more=""), "files with another name: 0 in the last words, not 3"),
+                    (renamed, dict(again, tree=[["write", "n/Readme (3)", ""]]), "again: changed n/Readme\\x20(3)"),
+                ):
+                    with self.subTest(failure):
+                        self.lie(lie, second)
+                        self.assert_fails(failure, self.check_quickly(*row))
+            self.lie(renamed, again)
             for line in volume:  # each guess about the volume, when it is wrong
                 other = line.partition(": ")[0] + ": something else"
                 with mock.patch.object(check, "volume", return_value=[other if v == line else v for v in volume]):
@@ -1041,6 +1061,16 @@ class Test(unittest.TestCase):
                 with mock.patch.object(check, "volume", return_value=[v for v in volume if v != line]):
                     self.assert_fails("expectation: *: volume: did not occur", self.check_quickly(*row))
             self.assertEqual(self.check_quickly("--row", "names")[0], 0, "the volume was tried without --export")
+
+    def test_own_names(self):
+        """Which file of an export is which of the image."""
+        entries = {p: p for p in (b"a (2)", b"d (2)", b"d (2)/x", b"d (2)/y (2)", b"b -> c_", b"e")}
+        lists = b"".join(b"other name: /%s\n" % line for line in (
+            b"a -> a (2)", b"d -> d (2)", b"d/y -> d (2)/y (2)", rb"b -> c\xff -> b -> c_", b"f -> g", b"e -> e"))
+        got, other = check.own_names(entries, lists)
+        self.assertEqual(got, {b"a": b"a (2)", b"d": b"d (2)", b"d/x": b"d (2)/x", b"d/y": b"d (2)/y (2)",
+                               b"b -> c\xff": b"b -> c_", b"e": b"e"})
+        self.assertEqual(len(other), 4)
 
     def test_volume(self):
         """What is found out about a volume, on stand-ins for the system calls."""

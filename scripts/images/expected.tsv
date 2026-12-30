@@ -24,10 +24,9 @@ any	v1.40-plain	export	missing special-fifo	a FIFO is not copied
 any	multi-2dev	export	missing special-fifo	a FIFO is not copied
 any	encrypted	export	missing special-fifo	a FIFO is not copied
 any	future-minor-ok	export	missing special-fifo	a FIFO is not copied
-macos	names	export	missing n/bad-utf8-\xff\xfe	the name is not UTF-8
-macos	names	export	missing n/trunc-\xe2\x82	the name is not UTF-8
-macos	names	export	missing n/Readme	the same name as README, which comes first
-macos	names	export	exit 7	names were left out
+macos	names	export	other name: n/bad-utf8-\xff\xfe -> n/bad-utf8-__	the name is not UTF-8
+macos	names	export	other name: n/trunc-\xe2\x82 -> n/trunc-__	the name is not UTF-8
+macos	names	export	other name: n/Readme -> n/Readme\x20(2)	the same name as README, which comes first
 macos	symlinks	export	missing symlinks/long-target	its target is too long
 macos	symlinks	export	exit 7	a link was left out
 any	trust,wrong-entries,cut-off,cut-off-clean,damaged-inodes	export	missing nodes/block	a special file is not copied

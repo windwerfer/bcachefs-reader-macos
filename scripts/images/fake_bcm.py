@@ -157,12 +157,14 @@ def rename(path, name):
     os.replace(path, os.path.join(os.path.dirname(path), name.encode()))
 
 
-def unlink_unseen(path):
-    """The folder keeps its time."""
-    folder = os.path.dirname(path)
-    time_ns = os.stat(folder).st_mtime_ns
-    os.unlink(path)
-    os.utime(folder, ns=(time_ns, time_ns))
+def unseen(change):
+    """@change, but that the folder keeps its time."""
+    def step(path, *args):
+        folder = os.path.dirname(path)
+        time_ns = os.stat(folder).st_mtime_ns
+        change(path, *args)
+        os.utime(folder, ns=(time_ns, time_ns))
+    return step
 
 
 # What a lie can do to the exported tree: [step, path in the tree ("" is the tree), and what the function takes]
@@ -173,10 +175,11 @@ STEPS = {
     "mkdir": os.mkdir,
     "mkfifo": os.mkfifo,
     "rename": rename,
+    "rename unseen": unseen(rename),
     "symlink": lambda path, target: os.symlink(target, path),
     "touch": lambda path, times=None: os.utime(path, times and tuple(times)),
     "unlink": os.unlink,
-    "unlink unseen": unlink_unseen,
+    "unlink unseen": unseen(os.unlink),
     "write": write,
 }
 

@@ -58,6 +58,7 @@ SPECIAL = "pcbs"  # the kinds an export leaves out, and counts
 NOT_READ = re.compile(rb"^bcm: not read: /(.*?): ", re.M)
 # a line of an export that names something: on stderr, or without "bcm: " in the list of what is not there
 NAMED = re.compile(rb"^(?:bcm: )?(not read|not checked|folder not checked|not written|left out|not supported): /(.*?): (.*)$", re.M)
+OTHER_NAME = re.compile(rb"^other name: /(.* -> .*)$", re.M)  # in the list: the path in the image, and in the export
 LISTED_ONLY = ("not checked", "folder not checked", "not supported")  # never on stderr: the last words count them
 UNCHECKED = ("not checked", "folder not checked")  # only in the list; on stderr, one sentence speaks for all of them
 SENTENCE = re.compile(rb"^(?:bcm: )?(Part of the disk's index is damaged.*)$", re.M)  # crates/bcm/src/damage.rs
@@ -73,6 +74,8 @@ COUNTS = {
     "folders not read to the end": rb"(\d+) folders? that could not be read to (?:its|their) end",
     "files there already": rb"(\d+) files? (?:was|were) there already",
     "good files left out": rb"(\d+) good files? left out",
+    "files with another name": rb"(\d+) files? ha(?:s|ve) another name here",
+    "folders with another name": rb"(\d+) folders? ha(?:s|ve) another name here",
 }
 AMISS = re.compile(rb"different size or date|something of another kind")  # said of what was there already
 DELETED = re.compile(rb"^(\d+ (?:\S+,)?deleted \d+ \d+) .*$", re.M)  # its path is only a remark
@@ -446,6 +449,26 @@ def exported(directory):
         if e["kind"] == "l":  # the host's own: 0777 on Linux, 0777 less the umask on a Mac
             e["perm"] = 0o777
     return entries, lists
+
+
+def own_names(entries, lists):
+    """The @entries of an export under the paths that they have in the image by its @lists, and what has another name there:
+    its path in the image -> the one in the export. A line that does not fit the entries changes nothing."""
+    other = {}
+    for line in OTHER_NAME.findall(lists):
+        parts = line.split(b" -> ")  # which can be in a name too
+        for n in range(1, len(parts)):
+            old, new = (plain(b" -> ".join(half)) for half in (parts[:n], parts[n:]))
+            if new in entries and old not in entries:
+                other[old] = new
+    olds, out = {new: old for old, new in other.items()}, {}
+    for path, e in entries.items():
+        at, rest = path, b""
+        while at and at not in olds:
+            at, _, name = at.rpartition(b"/")
+            rest = b"/" + name + rest
+        out[olds[at] + rest if at else path] = e
+    return out, other
 
 
 def plain(text):
@@ -826,6 +849,12 @@ class Row:
             self.again(a, out, got, lists)
         finally:
             shutil.rmtree(out, ignore_errors=True)
+        got, other = own_names(got, lists)
+        lines = len(OTHER_NAME.findall(lists))
+        if lines != len(other):
+            self.differs("export", "%d lines on other names in the list, and %d fit" % (lines, len(other)))
+        for old, new in sorted(other.items()):
+            self.differs("export", "other name: %s -> %s" % (esc(old), esc(new)))
         if "unclean" in self.flags:  # the entries as listed, the data as on Linux
             data = self.linux("export", {esc(p): e["sha256"] for p, e in got.items()})
             truth = {p: dict(e, sha256=data.get(esc(p), "none on Linux")) for p, e in self.listing.items()}
@@ -851,7 +880,7 @@ class Row:
         if counted != special:
             self.differs("export", "%d special files counted, not %d" % (counted, special))
         kinds = collections.Counter(e["kind"] for e in got.values())
-        counts = {"files copied": kinds["f"], "links copied": kinds["l"]}
+        counts = {"files copied": kinds["f"], "links copied": kinds["l"], **self.with_other_names(got, other)}
         if self.name in RESCUED:
             says = self.named("export", a.err, lists)
             folders = sum(what == "not read" and got.get(p, {}).get("kind") == "d" for what, p in says)
@@ -866,6 +895,12 @@ class Row:
         self.details("export", lists)
         self.said("export", a.err + lists)
 
+    @staticmethod
+    def with_other_names(got, other):
+        """The numbers that go with the @other names of what is in @got under its own ones."""
+        folders = sum(got[old]["kind"] == "d" for old in other)
+        return {"files with another name": len(other) - folders, "folders with another name": folders}
+
     def again(self, first, out, got, lists):
         """That a second export into @out, which holds @got of the @first one, changes nothing, counts all of it as there
         already and calls none of it different. It ends as the first one did; but if that only copied what nobody can
@@ -874,11 +909,14 @@ class Row:
         kinds = {what for what, _ in named(lists)}
         if a.code != first.code and not (a.code == OK and kinds and kinds <= {"not checked", "not supported"}):
             self.differs("export", "again: exit %d, not %d" % (a.code, first.code), ": " + tail(a.err))
-        after, _ = exported(out)
+        after, both = exported(out)
         for path in sorted(p for p in set(got) | set(after) if got.get(p) != after.get(p)):
             self.differs("export", "again: changed " + esc(path))
         there = sum(e["kind"] in "fl" for e in got.values())
-        self.counted("export", a.err, {"files copied": 0, "links copied": 0, "files there already": there})
+        others = self.with_other_names(*own_names(got, lists))
+        self.counted("export", a.err, {"files copied": 0, "links copied": 0, "files there already": there, **others})
+        if sorted(OTHER_NAME.findall(both)) != sorted(OTHER_NAME.findall(lists) * 2):
+            self.differs("export", "again: its list has not the same other names")
         if AMISS.search(a.err):
             self.differs("export", "again: its own files are called different")
 

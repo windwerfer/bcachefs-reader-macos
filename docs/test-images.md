@@ -80,7 +80,8 @@ right numbers; that of the files not checked is the number of their lines in the
 too: the row `unclean` needs the content recorded.
 
 Differences that are right are in `scripts/images/expected.tsv`, by hand and by row: pipes, which are left out and counted; on
-a Mac names that are not UTF-8, the second of two names that differ in case, and a link target that is too long. Any
+a Mac a link target that is too long, and the new names of names that are not UTF-8 and of the second of two names that differ
+in case. A file with another name must have the content of the old one, and the list and the last words of both exports must say so. Any
 other entry left out must be named on stderr or in the list. Any other difference fails, and so does an expected
 one that does not occur.
 

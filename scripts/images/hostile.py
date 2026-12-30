@@ -445,7 +445,7 @@ class Attack:
             self.wrong("subvolumes", a, "not right" + check.first_difference(self.target.subvolumes, got))
 
     def exported(self, command, *options):
-        """bcm's answer to an export, what it wrote, and what it says of which path."""
+        """bcm's answer to an export, what it wrote, by the paths in the image, and what it says of which path."""
         a = self.ask(command, "export", *options, check.IMAGE, self.out)
         if a and a.code in SAYS_READ and not LAST_WORDS.search(a.err):
             self.wrong(command, a, "no last words")
@@ -453,6 +453,7 @@ class Attack:
             got, lists = check.exported(self.out) if os.path.isdir(self.out) else ({}, b"")
         finally:
             shutil.rmtree(self.out, ignore_errors=True)
+        got, _ = check.own_names(got, lists)
         said = self.index(command, a, lists) if a else b""
         return a, got, spoken((a.err if a else b"") + b"\n" + lists), said
 

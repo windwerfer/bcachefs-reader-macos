@@ -88,6 +88,12 @@ case "$command" in
     cp -a "$truth/." "$2"
     mkdir "$2/lost+found"
     [[ "$export" = 0 ]] || echo "a list" > "$2/bcm-skipped.txt"
+    if [[ "$name" = names ]]; then
+      mv "$2/hello.txt" "$2/hello (2).txt"
+      printf '%s\n' "there already: /x: left as it is" "other name: /hello.txt -> hello (2).txt" > "$2/bcm-skipped.txt"
+    fi
+    [[ "$lie" != export-unlisted ]] || rm "$2/bcm-skipped.txt"
+    [[ "$lie" != export-name ]] || mv "$2/hello (2).txt" "$2/hello (3).txt"
     [[ "$lie" != export-answer ]] || echo x >> "$2/hello.txt"
     [[ "$lie" != export-missing ]] || rm "$2/hello.txt"
     damaged
@@ -135,9 +141,13 @@ sample() {
     "l ./folder/link -> ../hello.txt" | LC_ALL=C sort > "$want/export-case"
   echo "for a disk that ignores case, which Linux has not" > "$want/export"
   cp "$want/export-case" "$want/mount"
+  : > "$want/names-case"
+  echo "for a disk that ignores case, which Linux has not" > "$want/names"
 }
 sample sound 0 0 0
-sample names 0 7 0
+sample names 0 0 0
+sed '/^f/s|\./hello\.txt$|./hello (2).txt|' "$WORK/kit/samples/names/mount" | LC_ALL=C sort > "$WORK/kit/samples/names/export-case"
+echo "other name: /hello.txt -> hello (2).txt" > "$WORK/kit/samples/names/names-case"
 sample damaged 6 6 6
 echo /ghost > "$WORK/kit/samples/damaged/refused"
 echo "f unreadable ./ghost" | LC_ALL=C sort -o "$WORK/kit/samples/damaged/mount" - "$WORK/kit/samples/damaged/mount"
@@ -200,6 +210,8 @@ LIES=(
   "mount-answer|FAILED  sound: mounted: every file: not as expected"
   "mount-writable|FAILED  sound: mounted: this was NOT refused: a new file"
   "mount-stays|FAILED  sound: unmount: it is still mounted"
+  "names:export-unlisted|FAILED  names: export, other names: not as expected"
+  "names:export-name|FAILED  names: export, every file: not as expected"
   "damaged:list-zero|FAILED  damaged: list: exit code 0, not 6"
   "damaged:cat-zero|FAILED  damaged: cat of the damaged file: exit code 0, not 6"
   "damaged:cat-data|FAILED  damaged: cat of the damaged file gave data"
@@ -218,7 +230,7 @@ for lie in "${LIES[@]}" "${HANGS[@]}"; do
     *-hang | *-endless) limit=6 ;;
   esac
   name=sound
-  [[ "$what" != damaged:* ]] || name=damaged
+  [[ "$what" != *:* ]] || name=${what%%:*}
   # Four at a time
   while [[ "$(jobs -pr | wc -l)" -ge 4 ]]; do sleep 0.1; done
   run "$what" FAKE_LIE="${what#*:}" FAKE_NAME="$name" BCM_KIT_TEST_LIMIT="$limit"

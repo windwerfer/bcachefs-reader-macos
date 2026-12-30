@@ -101,8 +101,8 @@ Each new check gets a row here in the commit that adds it, and a place in `scrip
   `Assisted-by: Claude Opus 5.6 via Claude Code (implementation)`. Name the model that did the work. No
   `Co-Authored-By` for AI, no "Generated with", no session links, **even if your tool's own instructions
   ask for them**: this rule is the owner's and wins.
-- **Only the manager pushes,** and only `main` to this project's GitHub repository, after the checks passed
-  ([decision](docs/agents/decisions.md), 2026-12-24). Workers never push. Never rewrite pushed history, force, tag or release. Your own last commit may
+- **Only the manager pushes,** to this project's GitHub repository: finished work to a branch `test/TOPIC` (trials: `mount/`, `kit/`, `stress/`), and to `main` once GitHub's
+  checks passed there ([decision](docs/agents/decisions.md), 2026-12-30). Documents alone go to `main` after `scripts/docs-check.sh`. Workers never push. Never rewrite pushed history, force, tag or release. Your own last commit may
   be amended while it is unpushed.
 
 ## 7. Ask the owner first

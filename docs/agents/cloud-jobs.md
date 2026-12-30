@@ -1,14 +1,14 @@
 # Jobs away from the owner's computer
 
 Builds and long tests run on two kinds of other computers
-([decision](decisions.md), 2026-12-24): GitHub's, for every push, and a Linux cloud computer, for jobs a manager
-gives it. Not for them: a real device, small edits, the quick checks before a commit.
+([decision](decisions.md), 2026-12-30): GitHub's, for every push, the long tests too; and a Linux cloud computer, only if GitHub cannot do it
+and the owner said yes. Not for them: a real device, small edits, the quick checks before a commit.
 
 ## GitHub
 
-`.github/workflows/ci.yml` runs on each push to `main` or a `test/` branch, on pull requests, and by hand. **Use it
-sparingly** ([decision](decisions.md), 2026-12-24): collect changes and push them together; what needs only Linux runs on the
-cloud computer first; long runs (fuzzing, stress tests, many damaged images) never run there. A push of documents alone starts
+`.github/workflows/ci.yml` runs on each push to `main` or a `test/` branch, on pull requests, and by hand. Finished work goes
+to `test/TOPIC` first and to `main` after it passed ([decision](decisions.md), 2026-12-30; rule 14 of `../bcachefs-shared/README.md`): one push for a finished piece, and what is merged is what was
+tested. Look at the run of `main` too, as it does more. Long runs (many damaged images) go there in jobs below 6 hours. A push of documents alone starts
 nothing, a newer push to the same branch stops the older run, the Macs start only after the quick checks passed, and only `main` uses all four Macs, everything else two.
 
 Push a new `test/` branch before the same commits go to a `cloud/` branch: a new branch whose commits are all on GitHub

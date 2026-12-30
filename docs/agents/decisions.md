@@ -2,6 +2,23 @@
 
 The owner's decisions, dated, newest first. An entry is never edited; a new one supersedes it.
 
+## 2026-12-30: tests on GitHub, and what a status report holds
+- Finished work goes to a branch `test/TOPIC` on GitHub first, and to `main` only after it passed there; long tests too, in jobs below 6 hours. This
+  computer runs the short checks. The cloud computer only after asking the owner. This replaces "sparingly" and the cloud part of 2026-12-24.
+- What of a fault in bcachefs may be public, and what the owner wants to know at "status": rules 13 to 15 of `../bcachefs-shared/README.md`.
+
+## 2026-12-30: the open points of the list beyond Linux
+These replace what the next entry leaves open.
+- "Rescue your files first ..." is no longer said, on all three systems; the guide may explain it. A small reader is not stricter than bcachefs itself.
+- Pipes are left out like sockets and devices: their number on the screen, their names in the list. A flag only if somebody asks for it.
+- The log is the system's log: bcachefs's messages unchanged, ours marked as ours. No extra message says that something is in the log.
+- A file that exists at the target: skipped by default, and the end says how many. Later as choices: ask (this one or all), only newer, overwrite.
+  An old file is replaced only after the new one is there completely, and never by a damaged one.
+- A file whose recorded amount of data does not fit: tried on Linux, then asked at upstream as a question ("is this intentional?"), which the owner sends.
+- A file in whose middle a change was cut off (a piece put in or cut out) gives an error, the reason stands in the log: Linux finishes the change by
+  writing, which we never do, and there is no older state of it. A file that was being shortened is simply the shorter one. No fault of bcachefs.
+- A missing disk of a set whose files are needed: the command line says which one to plug in and ends; the user can choose to go on without it.
+
 ## 2026-12-30: what the reader says and does beyond Linux, item by item
 The owner went through the list made from the code. In general: no message that a user could not find explained at bcachefs; ours only for what is
 special to the Mac.

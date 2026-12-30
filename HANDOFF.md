@@ -19,16 +19,18 @@ Current state only, at most 60 lines. History is in the [devlog](docs/agents/dev
   That Mac's Claude session, `realMac`, runs tests for us; files go to it through the exchange server, folder `files/macosbcachefs` (`../bcachefs-shared/file-exchange.md`).
 - **Branch `finder-name`** (db8e580, worktree `/var/tmp/macbcachefs/finder/wt`), for G75: `<SOCKET>:/NAME` by default, and `--finder-name` over TCP ("bcachefs" in the sidebar).
   Compiled; `test-reader.sh`, `lint.sh`, `docs-check.sh` pass on Linux. Pushed as `mount/finder-name` on 2026-12-30: run 52649672281 tries it on two of GitHub's Macs, with a second
-  account that attacks. All three jobs ended with success; its output is not read yet. Next: read it, a review, rebase, then `main`. `--finder-name` is not called safe before the run passed on both.
-- **The list beyond Linux** is made, by reading only: `/var/tmp/macbcachefs/tmp/beyond-linux.md`. The owner answered on 2026-12-30 ([decisions](docs/agents/decisions.md)); to be built, and it goes before the rules planned in step 0 below.
-  Tell `winbcachefs` and `androidbcachefs` in `../bcachefs-shared/questions.md`: the wrong amount of data, and the missing disk.
+  account that attacks. All passed: the other account
+  was refused everywhere, on both Macs, with and without the name. Next: a review, `test/finder-name`, then `main`.
+- **The list beyond Linux** (`/var/tmp/macbcachefs/tmp/beyond-linux.md`, by reading only) is answered: [decisions](docs/agents/decisions.md), 2026-12-30, two entries. They go before the rules planned in step 0 below.
+- **Order of the owner, 2026-12-30:** 1. `finder-name` into `main`; 2. the messages and the copying as decided (files that could not be checked are copied, existing files skipped, lookalike names, no limit);
+  3. the system's log, a missing disk; 4. the file whose recorded amount does not fit: try it on Linux, draft a question to upstream; 5. the partitions of one drive together in Finder; then the engine's own process (ask first).
 - The snapshot fix (G72) is on `main` alone, taken from `second-look`; what else is in that branch had no review, and there G74 reaches `list -R` and `export` too.
 
 ## Exact next step
 0. Branch `second-look` (its newest commit, worktree `/var/tmp/macbcachefs/journal/wt`), after `winbcachefs`'s review of its reader (`/var/tmp/join/review2.md`): a truncate that was
    cut off is no damage, a wrong count is judged when all files are read, a subvolume without a folder is named. Cloud job 28 at 80187a1: all green but one test, corrected since and not run again. Then apply
    the drafts `e7.py` (a symlink whose size was cut), then `e3.py` (last words with an old disk, G24), both in `/var/tmp/macbcachefs/tmp/second-look`, not tried;
-   a review, the cloud's wide run, `main`.
+   a review, a wide run on GitHub, `main`.
    Waits for the owner (decision of 2026-12-29: a warning beyond Linux needs approval): first a list of what `bcm` says or refuses beyond Linux, above all
    files that "cannot be verified": decided 2026-12-29, copied and said once ([decisions](docs/agents/decisions.md)), to be built, then these rules.
    In the same branch, so that all systems say the same (rules R1 and R8 of `../bcachefs-shared/reader-behaviour.md`; agreed with `winbcachefs`):
@@ -49,5 +51,4 @@ Current state only, at most 60 lines. History is in the [devlog](docs/agents/dev
    the user stops it, which must always work (the owner, 2026-12-28). Then `patches/0004` and `0015` to `0022` can go with the next move of the pin; `0023` stays until upstream has a cure.
 
 ## Open questions to the owner
-- A file with a piece cut out of or put into its middle when the power went: there is no older state of it to give, so we leave it out. Confirm.
-- Drop "Rescue your files first ..." on all systems?
+None.

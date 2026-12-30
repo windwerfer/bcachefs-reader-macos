@@ -103,9 +103,11 @@ One short entry per finished piece of work, append-only, oldest first.
   with stand-ins, also in bash 3.2; then the kit was built on GitHub and passed on two Macs ([works](../works.md)).
 - 2026-12-29: `bcm` reads a folder in pieces, so one full of snapshots no longer hangs it ([G72](../gaps.md), [works](../works.md)), with unit tests and
   an image of 3300 in `bundle.sh`. Found on the way: [G73, G74](../gaps.md).
+- 2026-12-29, goal 2 and 3: the owner tried the kit on their own Mac: all steps passed, and `bcm mount` works in Finder ([works](../works.md)). Found: [G75 to G78](../gaps.md).
 - 2026-12-29, goal 3: a mount has the filesystem's name (`<SOCKET>:/NAME`), and `bcm mount --finder-name` shows it in Finder as "bcachefs" over a port
   of this Mac, off by default ([architecture](../architecture.md), [choices](choices.md), [G79 to G81](../gaps.md)). Unit tests on Linux; the attacks of another
   user are in `scripts/mount-trial.sh`, not run yet.
 - 2026-12-30, goal 3: the names of a mount and `--finder-name` compile, also for both Macs, and pass their unit tests on Linux; the attacks ran there as far
   as Linux allows ([works](../works.md)). Found: a name of dots only was let through; the guard gave the port away if `/sbin/mount` failed once. In the trial an attack now has to succeed where no door is, and
   one that is left out is a failure. Not run on a Mac.
+- 2026-12-30, goal 3: the same ran on two of GitHub's Macs with a second account, which was refused everywhere ([works](../works.md)).

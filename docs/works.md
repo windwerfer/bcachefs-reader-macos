@@ -12,9 +12,31 @@ The dev container, Linux x86_64, debug builds, `scripts/mount-attack.py` with on
   refused root the names. Linux has no list of connections as macOS has, so this shows that `bcm` lets nobody in when it cannot tell who it is.
 - `scripts/test-reader.sh`: 308 tests passed, and all of it compiled for both Macs, neither linked nor run there. Among them are those of the door, of the list of connections (made by hand from Apple's source) and of the guard process, with stand-ins for `mount` and `umount`.
 
-**Not proved, as only a Mac can show it:** that `--finder-name` mounts at all, that macOS's real list has the form we expect, that the kernel's own
-connections are let in and those of another account are not, the guard with the real `umount`, and what Finder shows
-([G79](gaps.md)). `scripts/mount-trial.sh` tries it and has not run in this form.
+## Who gets to the server of `bcm mount`, on two Macs (2026-12-30)
+
+`mount-trial.yml` run 52649672281 (db8e580), all passed: GitHub's macOS 15 on Intel and macOS 26 on Apple Silicon, with an ordinary second account (`staff`) that attacks.
+
+- **Private socket and `--finder-name` alike:** the other account is refused the folder, its files, the socket or port, and a mount of its own ("Permission denied"). The same 11 calls get
+  their answers at a port without a guard, so a refusal means something. It does learn the root's handle from `nfsstat`; that gives it nothing.
+- **A crowd of its connections at the port** (7,965 and 7,598 made): the owner goes on reading, and a new mount still works.
+- **`bcm` killed:** the guard unmounts at once, and the other account gets the port only when nobody asks there any more.
+
+**Not proved:** how Finder's window shows it (seen only with a stand-in, on the owner's Mac), a Mac that uses other software at `net.inet.tcp.pcblist_n`, other versions of macOS.
+
+## The kit on a real Mac, and Finder by hand (2026-12-29)
+
+The owner's iMac18,3 (Intel i5-7600), macOS 15.8.5, patched with OpenCore Legacy Patcher 2.5.1, System Integrity Protection in a custom configuration: **it counts for
+this Mac only.** The kit of `mac-kit.yml` run 52413203749 (26955b5), without administrator rights:
+
+- **`./check.sh`:** exit 0, 35 steps OK, none failed, 33 s.
+- **`bcm mount` in Terminal,** `sound.img` and `names.img`: a folder copied with `cp -R` equals the original (`diff -r`); `rm` and `touch` are refused with
+  "Read-only file system"; after `umount`, `bcm` ended by itself with exit 0. No `.DS_Store` or `._` names, before Finder had opened it.
+- **A sample attached as a disk** (`hdiutil attach -readonly -nomount`): `show-super`, `list` and `export` of `/dev/rdisk2` exit 0, the export equals that of the file.
+  `show-super` works on `/dev/disk2` too. Such a device belongs to the user, a real disk's does not.
+- **Finder, by the owner, `sound.img` only:** text files open, folders open, `nested` copies to the desktop, deleting and copying in are refused, eject takes the mount away and
+  `bcm` ends by itself. Its name in the sidebar is wrong ([G75](gaps.md)).
+
+**Not proved:** a download with a browser (the kit came by `curl`, without the quarantine mark), a real disk, `names.img` in Finder, Spotlight.
 
 ## Everything on four Macs again (2026-12-29)
 
@@ -28,7 +50,7 @@ unpacked on both without the repository, and its `check.sh` ended with exit 0, 3
 processors: `show-super`, `list`, `cat`, `export` and `mount` of a sound, an oddly named and a damaged sample; a write into the mount was refused, no sample
 changed, no mount was left. The first run of `bcm mount` on Apple Silicon and on macOS 26.
 
-**Not proved:** Finder by hand, a Mac with OpenCore, a real disk.
+**Not proved by this run:** Finder by hand, a Mac with OpenCore, a real disk.
 
 ## Folders full of snapshots (2026-12-28 and 2026-12-29)
 

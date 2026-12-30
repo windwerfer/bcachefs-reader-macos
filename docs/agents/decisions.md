@@ -2,6 +2,51 @@
 
 The owner's decisions, dated, newest first. An entry is never edited; a new one supersedes it.
 
+## 2026-12-30: tests on GitHub, and what a status report holds
+- Finished work goes to a branch `test/TOPIC` on GitHub first, and to `main` only after it passed there; long tests too, in jobs below 6 hours. This
+  computer runs the short checks. The cloud computer only after asking the owner. This replaces "sparingly" and the cloud part of 2026-12-24.
+- What of a fault in bcachefs may be public, and what the owner wants to know at "status": rules 13 to 15 of `../bcachefs-shared/README.md`.
+
+## 2026-12-30: the open points of the list beyond Linux
+These replace what the next entry leaves open.
+- "Rescue your files first ..." is no longer said, on all three systems; the guide may explain it. A small reader is not stricter than bcachefs itself.
+- Pipes are left out like sockets and devices: their number on the screen, their names in the list. A flag only if somebody asks for it.
+- The log is the system's log: bcachefs's messages unchanged, ours marked as ours. No extra message says that something is in the log.
+- A file that exists at the target: skipped by default, and the end says how many. Later as choices: ask (this one or all), only newer, overwrite.
+  An old file is replaced only after the new one is there completely, and never by a damaged one.
+- A file whose recorded amount of data does not fit: tried on Linux, then asked at upstream as a question ("is this intentional?"), which the owner sends.
+- A file in whose middle a change was cut off (a piece put in or cut out) gives an error, the reason stands in the log: Linux finishes the change by
+  writing, which we never do, and there is no older state of it. A file that was being shortened is simply the shorter one. No fault of bcachefs.
+- A missing disk of a set whose files are needed: the command line says which one to plug in and ends; the user can choose to go on without it.
+
+## 2026-12-30: what the reader says and does beyond Linux, item by item
+The owner went through the list made from the code. In general: no message that a user could not find explained at bcachefs; ours only for what is
+special to the Mac.
+- Not removed safely: said only if something was really lost. Newest changes damaged: one sentence, only when we know it.
+- Marked as having lost data earlier: a note, no error.
+- Nothing about missing checksums; no error if a second good copy was read; no limit on how much is copied.
+- Damaged index: "Rescue your files first ..." is doubted by the owner, as people trust the tools on Linux more. The manager proposed to drop it,
+  on Windows too; not confirmed yet. The sentence of 2026-12-29 on files that could not be checked stays.
+- Names that the Mac cannot hold: lookalike characters, or a number.
+- Special files: the closest that is possible (the manager's proposal: recreate pipes; sockets and devices as a number on the screen, their names in the list).
+- A file that exists at the target is left alone, the copy goes on, and the end says what was skipped.
+- The mounted drive opens files that could not be checked, as Linux does.
+- A log for experts: bcachefs's messages unchanged, ours marked as ours; the system's log, or whatever other file system tools use.
+- A file whose recorded amount of data does not fit: as on Linux, copied. First tried on Linux; a report to upstream is the owner's wish, and the owner sends it.
+  For macOS this goes against what `winbcachefs` decided on 2026-12-26; to be settled for all three.
+- A folder entry and its file contradict each other: the file is copied and counts as "could not be checked".
+- A disk of a set is missing: if files need it, the user is asked to plug it in; if every file has a copy on what is there (a mirror), the disk opens.
+
+## 2026-12-29: how a mount looks in Finder, and as light as possible
+- We change the Mac as little as we can. A limit that comes from that is accepted, if it only concerns the looks.
+- One entry in Finder's sidebar for each drive, so that each can be ejected by itself: "bcachefs", then "bcachefs 2". In it one folder for each
+  partition, with the partition's name. That one more click is needed is fine.
+- Other accounts of the Mac must not be able to read the files through a mount. (The administrator can read a disk anyway.)
+- The safe way is the default, and the files come before a nice name. If a connection that allows the name cannot be shown to keep other accounts
+  out, the private socket stays, with its "<", and the name becomes a setting, off by default. Its words: "Shows the drive with a proper name in
+  Finder. Other user accounts on this computer may then be able to read its files while it is plugged in."
+- The experiment for FSKit may install macFUSE on GitHub's throwaway Macs, not on the owner's.
+
 ## 2026-12-29: files that cannot be checked are copied, and it is said once
 - A file that reads well, but whose part of the index is damaged, is copied under its own name. At the end stands once: "Part of the disk's
   index is damaged. 312 files were copied that could not be checked."

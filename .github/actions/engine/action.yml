@@ -57,3 +57,5 @@ runs:
           ${{ inputs.second-target-dir && format('crates -> ../../../../../../../../../../var/tmp/macbcachefs/{0}', inputs.second-target-dir) || '' }}
         # The pinned tools of lint.sh, and the libblkid that scripts/images/libblkid.sh builds
         cache-directories: /var/tmp/macbcachefs/toolchain
+        # About 10 GB for a repository, the oldest go first, and no other branch can use what a branch saved
+        save-if: ${{ github.ref == 'refs/heads/main' }}

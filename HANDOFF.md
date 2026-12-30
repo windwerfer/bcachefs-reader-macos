@@ -10,20 +10,27 @@ Current state only, at most 60 lines. History is in the [devlog](docs/agents/dev
   damaged copies on Linux ([works](docs/works.md)). Small points open: G54, G55. Nothing runs in the cloud or on GitHub.
 - `bcachefs-test-images` is public at 9b1699b; `TEST_IMAGES` pins it.
 - `bcm mount`, a read-only mount over NFS, is on `main` since 2026-12-26: it works on macOS 15.8.3 Intel, five runs ([works](docs/works.md)). Goal 3 is still open: the
-  comparison with FSKit, Apple Silicon, Finder by hand.
+  comparison with FSKit, and how it looks in Finder (G75).
 - `fskit-trial` (36d96d3, not pushed): research for FSKit, `docs/mount-fskit.md` there. A module of our own needs a paid Apple account;
   our reader behind macFUSE's module would show roughly what FSKit costs.
 - `rcu-both` is a counter-test, not for `main`.
 
-- **The owner tests on their own Mac with the kit** of `mac-kit.yml` run 52413203749 (26955b5, kept until 2027-01-12): it passed on macOS 15.8.3 Intel; GitHub had no Apple Silicon Mac for it, where
-  the kit of a93b3a1 had passed. They send back `bcm-result-*.txt` and what they saw in Finder.
+- **The owner's test on their own Mac passed** on 2026-12-29, Finder by hand included ([works](docs/works.md)); found: G75 (in Finder it looks like a server named `<`) to G78.
+  That Mac's Claude session, `realMac`, runs tests for us; files go to it through the exchange server, folder `files/macosbcachefs` (`../bcachefs-shared/file-exchange.md`).
+- **Branch `finder-name`** (db8e580, worktree `/var/tmp/macbcachefs/finder/wt`), for G75: `<SOCKET>:/NAME` by default, and `--finder-name` over TCP ("bcachefs" in the sidebar).
+  Compiled; `test-reader.sh`, `lint.sh`, `docs-check.sh` pass on Linux. Pushed as `mount/finder-name` on 2026-12-30: run 52649672281 tries it on two of GitHub's Macs, with a second
+  account that attacks. All passed: the other account
+  was refused everywhere, on both Macs, with and without the name. Next: a review, `test/finder-name`, then `main`.
+- **The list beyond Linux** (`/var/tmp/macbcachefs/tmp/beyond-linux.md`, by reading only) is answered: [decisions](docs/agents/decisions.md), 2026-12-30, two entries. They go before the rules planned in step 0 below.
+- **Order of the owner, 2026-12-30:** 1. `finder-name` into `main`; 2. the messages and the copying as decided (files that could not be checked are copied, existing files skipped, lookalike names, no limit);
+  3. the system's log, a missing disk; 4. the file whose recorded amount does not fit: try it on Linux, draft a question to upstream; 5. the partitions of one drive together in Finder; then the engine's own process (ask first).
 - The snapshot fix (G72) is on `main` alone, taken from `second-look`; what else is in that branch had no review, and there G74 reaches `list -R` and `export` too.
 
 ## Exact next step
 0. Branch `second-look` (its newest commit, worktree `/var/tmp/macbcachefs/journal/wt`), after `winbcachefs`'s review of its reader (`/var/tmp/join/review2.md`): a truncate that was
    cut off is no damage, a wrong count is judged when all files are read, a subvolume without a folder is named. Cloud job 28 at 80187a1: all green but one test, corrected since and not run again. Then apply
    the drafts `e7.py` (a symlink whose size was cut), then `e3.py` (last words with an old disk, G24), both in `/var/tmp/macbcachefs/tmp/second-look`, not tried;
-   a review, the cloud's wide run, `main`.
+   a review, a wide run on GitHub, `main`.
    Waits for the owner (decision of 2026-12-29: a warning beyond Linux needs approval): first a list of what `bcm` says or refuses beyond Linux, above all
    files that "cannot be verified": decided 2026-12-29, copied and said once ([decisions](docs/agents/decisions.md)), to be built, then these rules.
    In the same branch, so that all systems say the same (rules R1 and R8 of `../bcachefs-shared/reader-behaviour.md`; agreed with `winbcachefs`):
@@ -36,7 +43,7 @@ Current state only, at most 60 lines. History is in the [devlog](docs/agents/dev
 1. Done: at 26955b5 all four Macs passed, macOS 15 on Apple Silicon too ([works](docs/works.md)).
 2. Later, once `winbcachefs` has merged its `torn-write`: its check of each bit of a damaged journal header (G28), with its origin named.
 3. `bcm mount` on macOS 26 with Apple Silicon (G34): push `mount/nfs` again when there is a reason; GitHub had none free on 2026-12-26, twice.
-4. FSKit: step 1 of `docs/mount-fskit.md`, if the owner allows macFUSE there. Then the comparison for the owner.
+4. FSKit: step 1 of `docs/mount-fskit.md`. Then the comparison for the owner.
 
 5. After the first test on the owner's Mac: the engine in a process of its own ([decisions](docs/agents/decisions.md), 2026-12-28). To design first: our program opens the
    disk read-only once and hands it to the engine's process; what crashed it is not asked for again by itself; after a few crashes of one disk stop and say so; no start by
@@ -44,5 +51,4 @@ Current state only, at most 60 lines. History is in the [devlog](docs/agents/dev
    the user stops it, which must always work (the owner, 2026-12-28). Then `patches/0004` and `0015` to `0022` can go with the next move of the pin; `0023` stays until upstream has a cure.
 
 ## Open questions to the owner
-1. May the FSKit experiment install macFUSE on GitHub's throwaway Mac? Recommended: yes, for the experiment only.
-2. Needed only for tests on the owner's own Macs: the exact macOS version, and access over SSH.
+None.

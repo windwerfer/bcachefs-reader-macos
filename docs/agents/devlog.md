@@ -120,3 +120,5 @@ One short entry per finished piece of work, append-only, oldest first.
   by hand `list`, `show-super` and `export` gave the wanted words on six images of the small bundle. `scripts/images/` still expects the old words.
 - 2026-12-30, goal 3: `scripts/images/` expects the new words of `bcm`: the one sentence on a damaged index with its number, the list that names what was
   not checked, the shorter file. No exception for a recorded amount that does not fit. Bundles made before need their answers recorded again.
+- 2026-12-30, goal 3: `bcm export` goes on in a folder that holds files: what is there stays, is counted at the end and named in the list, with a word on
+  a different size or date. Unit tests on Linux; not yet run on a Mac.

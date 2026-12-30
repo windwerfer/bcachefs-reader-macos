@@ -51,6 +51,12 @@ pub struct Report<'a> {
     /// Files past the output limit.
     too_large: u64,
     unsupported: u64,
+    /// Files and links left out, as the target had one of their name, and those of them that
+    /// have another size or date there.
+    there: u64,
+    differ: u64,
+    /// Entries left out, as something of another kind has their name in the target.
+    other_kind: u64,
     /// What is named, for a command that ends with a list.
     kept: Option<Kept>,
     /// How an export ended, for its last words.
@@ -58,12 +64,12 @@ pub struct Report<'a> {
 }
 
 /// What is named, in groups: first what was lost, then the files that nobody
-/// can check, those past the output limit, and what is not supported, which is no
-/// error. The first ones get
-/// their room in MAX_KEPT from the later ones.
+/// can check, those past the output limit, and, which are no errors, what is not
+/// supported and what the target had already, first what differs from the image. The
+/// first ones get their room in MAX_KEPT from the later ones.
 #[derive(Default)]
 struct Kept {
-    groups: [Group; 4],
+    groups: [Group; 6],
     bytes: usize,
 }
 
@@ -71,6 +77,18 @@ const LOST: usize = 0;
 const UNVERIFIED: usize = 1;
 const TOO_LARGE: usize = 2;
 const UNSUPPORTED: usize = 3;
+const DIFFERENT: usize = 4;
+const THERE: usize = 5;
+
+/// By what a name was taken in the target before this export.
+pub enum Taken {
+    /// Nothing in its metadata differs from the image. Whether it is the same is not known.
+    Alike,
+    /// Its size or its date does: which.
+    Differs(&'static str),
+    /// It is not of the kind that the image has: what it is.
+    OtherKind(String),
+}
 
 /// The first entries of a kind.
 #[derive(Default)]
@@ -115,9 +133,11 @@ impl Kept {
         first[group].add(named, &mut self.bytes);
     }
 
-    /// Whether anything is named that is an error.
-    fn any_lost(&self) -> bool {
-        self.groups[..UNSUPPORTED].iter().any(|g| g.all != 0)
+    /// Whether anything is named that needs a list: the first ones that are not
+    /// supported were said.
+    fn needs_list(&self) -> bool {
+        let mut groups = self.groups.iter().enumerate();
+        groups.any(|(n, g)| n != UNSUPPORTED && g.all != 0)
     }
 
     /// What is kept, in the order of the list.
@@ -131,12 +151,14 @@ impl Kept {
         for e in self.entries() {
             text += &format!("{}: {}: {}\n", e.what, e.path, e.why);
         }
-        let [lost, unverified, large, unsupported] = self.groups.each_ref().map(Group::left_out);
-        let more = lost + unverified + large + unsupported;
+        let [lost, unverified, large, unsupported, different, there] =
+            self.groups.each_ref().map(Group::left_out);
+        let there = different + there;
+        let more = lost + unverified + large + unsupported + there;
         if more != 0 {
             text += &format!(
                 "... and {more} more ({lost} not read or not written, {unverified} not checked, \
-                 {large} too large, {unsupported} not supported): this list ends at {MAX_KEPT} bytes\n"
+                 {large} too large, {unsupported} not supported, {there} there already): this list ends at {MAX_KEPT} bytes\n"
             );
         }
         text
@@ -172,6 +194,9 @@ impl<'a> Report<'a> {
             names: 0,
             too_large: 0,
             unsupported: 0,
+            there: 0,
+            differ: 0,
+            other_kind: 0,
             kept: None,
             ending: None,
         }
@@ -252,6 +277,25 @@ impl<'a> Report<'a> {
         self.name("not supported", self.unsupported, path, why, UNSUPPORTED);
     }
 
+    /// The entry @path of the image is left out, as its name was @taken in the target: no
+    /// error. The end says how many there are, and only the list names them; @more is said there.
+    pub fn there(&mut self, path: &str, taken: &Taken, more: &str) {
+        let (group, why) = match taken {
+            Taken::Alike => (THERE, String::new()),
+            Taken::Differs(what) => (DIFFERENT, format!("; it has a different {what}")),
+            Taken::OtherKind(what) => (DIFFERENT, format!("; {what}")),
+        };
+        match taken {
+            Taken::OtherKind(_) => self.other_kind += 1,
+            _ => self.there += 1,
+        }
+        self.differ += u64::from(matches!(taken, Taken::Differs(_)));
+        if let Some(kept) = &mut self.kept {
+            let why = format!("left as it is{why}{more}");
+            kept.add(group, Named::new("there already", path, why));
+        }
+    }
+
     fn name(&mut self, what: &'static str, nth: u64, path: &str, why: impl Display, group: usize) {
         let named = Named::new(what, path, why);
         self.first_ones(nth, &named);
@@ -276,7 +320,7 @@ impl<'a> Report<'a> {
     }
 
     /// An export came to its end, or to the path @stopped, with these @good files.
-    /// If something was lost, all that was named since keep() goes to a list,
+    /// If something was lost or left out, all that was named since keep() goes to a list,
     /// which @write_list makes of its text; it gives the list's name.
     pub fn ended(
         &mut self,
@@ -287,7 +331,7 @@ impl<'a> Report<'a> {
         write_list: impl FnOnce(&str) -> Result<String>,
     ) {
         let kept = self.kept.take().unwrap_or_default();
-        let list = (kept.any_lost()).then(|| {
+        let list = (kept.needs_list()).then(|| {
             let stop = stopped.as_ref().map(|path| {
                 format!(
                     "The export stopped at {path}: what comes after it is not listed; \
@@ -302,6 +346,9 @@ impl<'a> Report<'a> {
         self.ending = Some(Ending {
             good,
             unsupported: self.unsupported,
+            there: self.there,
+            differ: self.differ,
+            other_kind: self.other_kind,
             too_large: self.too_large,
             unchecked: self.unchecked,
             damaged: self.unread - self.folders,
@@ -587,7 +634,7 @@ mod tests {
         assert!(text.len() <= MAX_KEPT + 100);
         let last = format!(
             "... and {0} more ({0} not read or not written, 0 not checked, 0 too large, 0 not \
-             supported): \
+             supported, 0 there already): \
              this list ends at 16777216 bytes",
             300 - listed
         );
@@ -624,11 +671,41 @@ mod tests {
         assert!(text.len() <= MAX_KEPT + 200);
         let last = format!(
             "... and {0} more (0 not read or not written, 0 not checked, 0 too large, {0} not \
-             supported): \
+             supported, 0 there already): \
              this list ends at 16777216 bytes",
             301 - links
         );
         assert_eq!(text.lines().last(), Some(last.as_str()));
+    }
+
+    #[test]
+    fn what_was_there_comes_last_in_the_list_first_what_differs() {
+        let path = |of: &str| format!("/{of}{}", "p".repeat(MAX_KEPT / 200));
+        let (text, said) = listed(|report| {
+            for _ in 0..300 {
+                report.there(&path("there"), &Taken::Alike, "");
+            }
+            report.there("/other", &Taken::Differs("size"), "");
+            report.there("/kind", &Taken::OtherKind("it is a link".into()), "; more");
+            report.unsupported("/pipe", "a special file");
+            report.unread("/lost", "EIO");
+        });
+        let lines: Vec<_> = text.lines().collect();
+        assert_eq!(
+            lines[..4],
+            [
+                "not read: /lost: EIO",
+                "not supported: /pipe: a special file",
+                "there already: /other: left as it is; it has a different size",
+                "there already: /kind: left as it is; it is a link; more",
+            ]
+        );
+        assert!(lines[4].starts_with("there already: /there"));
+        assert!(lines[4].ends_with("p: left as it is"));
+        let left_out = 300 - (lines.len() - 5);
+        let more = format!(" 0 not supported, {left_out} there already): this list ends at ");
+        assert!(lines.last().unwrap().contains(&more));
+        assert!(!said.contains("there already"), "{said}");
     }
 
     #[test]

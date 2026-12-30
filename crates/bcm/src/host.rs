@@ -4,11 +4,12 @@
 //! image holds. Nothing here is only a Mac's.
 
 use crate::out::Out;
+use bcm_core::listing::Kind;
 use bcm_core::sparse::SparseFile;
 use rustix::fs::{
-    AtFlags, Mode, OFlags, RenameFlags, Stat, Timespec, Timestamps, UTIME_OMIT, fchmod, fstat,
-    fsync, futimens, linkat, mkdirat, openat, renameat, renameat_with, statat, symlinkat, unlinkat,
-    utimensat,
+    AtFlags, FileType, Mode, OFlags, RenameFlags, Stat, Timespec, Timestamps, UTIME_OMIT, fchmod,
+    fstat, fsync, futimens, linkat, mkdirat, openat, renameat, renameat_with, statat, symlinkat,
+    unlinkat, utimensat,
 };
 use rustix::io::Errno;
 use std::fs::File;
@@ -27,6 +28,39 @@ pub type Id = (u64, u64);
 )]
 fn id(stat: &Stat) -> Id {
     (stat.st_dev as u64, stat.st_ino as u64)
+}
+
+/// What has a name in the target, by its metadata alone.
+pub struct There {
+    pub id: Id,
+    /// None of something that no export makes.
+    pub kind: Option<Kind>,
+    /// Whether it has other names too.
+    pub linked: bool,
+    pub size: u64,
+    /// The time of its last change.
+    pub time: (i64, u32),
+}
+
+#[allow(
+    clippy::unnecessary_cast,
+    reason = "the types differ from system to system"
+)]
+fn there(stat: &Stat) -> There {
+    let kind = match FileType::from_raw_mode(stat.st_mode) {
+        FileType::RegularFile => Some(Kind::File),
+        FileType::Directory => Some(Kind::Dir),
+        FileType::Symlink => Some(Kind::Symlink),
+        _ => None,
+    };
+    There {
+        id: id(stat),
+        kind,
+        // of a directory the names in it are counted
+        linked: kind != Some(Kind::Dir) && stat.st_nlink > 1,
+        size: stat.st_size as u64,
+        time: (stat.st_mtime as i64, stat.st_mtime_nsec as u32),
+    }
 }
 
 pub fn id_of(file: impl AsFd) -> io::Result<Id> {
@@ -99,8 +133,16 @@ pub trait Host {
     }
 
     /// What has the name @name: a link itself, not where it leads.
+    fn look(&self, at: BorrowedFd<'_>, name: &[u8]) -> io::Result<There> {
+        Ok(there(&statat(
+            at,
+            single(name)?,
+            AtFlags::SYMLINK_NOFOLLOW,
+        )?))
+    }
+
     fn id(&self, at: BorrowedFd<'_>, name: &[u8]) -> io::Result<Id> {
-        Ok(id(&statat(at, single(name)?, AtFlags::SYMLINK_NOFOLLOW)?))
+        Ok(self.look(at, name)?.id)
     }
 }
 

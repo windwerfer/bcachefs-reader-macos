@@ -30,8 +30,13 @@ limit: --max-output BYTES (default 64 GiB) or --no-limit: the most cat or export
 writes, counting holes; past it nothing is written. Of a damaged image export
 leaves out a file that is larger alone, as its size may be the damage, and names
 it. With --rescue alone only what is saved counts. Export writes holes and
-zero blocks sparse where the host can. It never overwrites
-a file: one that is there already ends it, and so does a full disk.
+zero blocks sparse where the host can.
+
+Export replaces nothing in dir: a file or link that is there already is left as it is, a
+folder that is there gets what it lacks. So after an interrupted export the same command
+copies the rest. The end says how many files were there, and how many of them have a
+different size or date; the list names them. No content is compared, and none of this
+changes the exit code. A full disk ends an export.
 
 What a damaged image does not give is left out: list and export name it on
 stderr (the first 100) and exit with 6. Export ends with how many files it copied and
@@ -51,7 +56,8 @@ give bcm the copy. A disk pulled out while in use, or a power cut, can cut off t
 changes: bcm reads the state before them and says so, exit code 0. If the newest changes
 are known to be damaged it leaves them out and says that, exit code 6. --rescue cannot
 bring them back. A file that was being shortened is the shorter one.
-The file that export was writing when it was killed is NAME.incomplete too.
+The file that export was writing when it was killed is NAME.incomplete too; the next export
+leaves it there and copies the file anew.
 
 Export gives files and directories their permissions and the time of their last
 change, but not their owner, nor setuid, setgid and sticky. Symlinks are written as

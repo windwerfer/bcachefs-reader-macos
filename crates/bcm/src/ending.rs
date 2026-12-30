@@ -22,6 +22,12 @@ pub struct Ending {
     pub good: Good,
     /// Files past the output limit.
     pub too_large: u64,
+    /// Files and links left out, as the target had one of their name.
+    pub there: u64,
+    /// Those of them that have a size or a date there that is not the image's.
+    pub differ: u64,
+    /// Entries left out, as something of another kind has their name in the target.
+    pub other_kind: u64,
     /// Special files.
     pub unsupported: u64,
     /// Files that the image does not give, or not whole.
@@ -133,6 +139,7 @@ impl Ending {
                 "files left out because of the output limit",
             );
         }
+        self.there(&mut text);
         if self.unsupported != 0 {
             text += "\n  ";
             text += &count(
@@ -170,6 +177,34 @@ impl Ending {
             text += " run it again into an empty folder with --no-limit or a larger --max-output.";
         }
         text
+    }
+
+    /// What the target had already.
+    fn there(&self, text: &mut String) {
+        if self.there != 0 {
+            *text += "\n  ";
+            *text += &count(
+                self.there,
+                "file was there already and was left as it is",
+                "files were there already and were left as they are",
+            );
+        }
+        *text += &match (self.there, self.differ) {
+            (_, 0) => String::new(),
+            (1, _) => ". It has a different size or date.".into(),
+            (_, 1) => ". 1 of them has a different size or date.".into(),
+            (_, n) => format!(". {n} of them have a different size or date."),
+        };
+        if self.other_kind != 0 {
+            *text += "\n  ";
+            *text += &count(
+                self.other_kind,
+                "entry left out with all in it: something of another kind has its name in the \
+                 target",
+                "entries left out with all in them: something of another kind has their names in \
+                 the target",
+            );
+        }
     }
 
     /// A line for each kind of what is not there, or not known to be good. With a
@@ -399,6 +434,56 @@ mod tests {
             end.text(State::Healthy, ""),
             "Export finished. 1200 files copied.\n  \
              1 special file (a pipe, socket or device) left out"
+        );
+    }
+
+    #[test]
+    fn what_was_there_is_counted_apart_from_what_was_copied() {
+        let end = |there, differ| {
+            let end = Ending {
+                there,
+                differ,
+                list: listed(),
+                ..Ending::default()
+            };
+            end.text(State::Healthy, "")
+        };
+        let said = |there: &str| {
+            format!("Export finished. 0 files copied.\n  {there}\n  (list: bcm-skipped.txt)")
+        };
+        let many = "12 files were there already and were left as they are";
+        let one = "1 file was there already and was left as it is";
+        assert_eq!(end(12, 0), said(many));
+        for (n, differ) in [(1, "1 of them has"), (2, "2 of them have")] {
+            let differ = format!("{many}. {differ} a different size or date.");
+            assert_eq!(end(12, n), said(&differ));
+        }
+        assert_eq!(end(1, 0), said(one));
+        let differs = format!("{one}. It has a different size or date.");
+        assert_eq!(end(1, 1), said(&differs));
+
+        let mut end = Ending {
+            damaged: 1,
+            other_kind: 1,
+            ..Ending::default()
+        };
+        let kind = "something of another kind has";
+        assert_eq!(
+            end.text(State::Healthy, ""),
+            format!(
+                "Export finished with errors.\n  \
+                 1 damaged file skipped\n  \
+                 1 entry left out with all in it: {kind} its name in the target\n\
+                 To save what can be read of the skipped file, run it again with --rescue."
+            )
+        );
+        (end.damaged, end.other_kind) = (0, 2);
+        assert_eq!(
+            end.text(State::Healthy, ""),
+            format!(
+                "Export finished. 0 files copied.\n  \
+                 2 entries left out with all in them: {kind} their names in the target"
+            )
         );
     }
 

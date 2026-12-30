@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 //! The files an export writes on the host.
 
-use crate::host::{Host, Spot, refuses_name};
+use crate::host::{Host, Spot};
 use crate::walk::host_shown;
 use bcm_core::sparse::SparseFile;
 use std::fs::File;
@@ -50,16 +50,6 @@ pub fn gone(host: &dyn Host, spot: &Spot, why: String) -> String {
             "{why}; {} is INCOMPLETE and could not be removed ({e}): delete it",
             host_shown(&spot.path)
         ),
-    }
-}
-
-/// An error if there is something at @to, or if its name can be none.
-pub fn free(host: &dyn Host, to: &Spot) -> io::Result<()> {
-    match host.id(to.dir.as_fd(), &to.name) {
-        Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
-        Err(e) if refuses_name(&e) => Err(e),
-        // what else is wrong, its use says
-        Err(_) => Ok(()),
     }
 }
 

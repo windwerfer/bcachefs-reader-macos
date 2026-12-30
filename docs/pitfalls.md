@@ -32,7 +32,7 @@ What broke, or will if nobody knows. Short entries: what, why, what to do. Newes
   new one with data past the end. `bcm` takes the size from the operation (`finished()` in `trust.rs`). An insert or a collapse moves data
   one extent at a time: until it is finished the file is neither the old nor the new one, exit code 6.
 - **Finder writes a `.DS_Store` into any folder whose window is open,** also into the target of a running export. It must not
-  count as "this folder is not empty", nor be replaced: `FINDERS` in `crates/bcm/src/export.rs`.
+  be replaced, nor fail the export, also if it comes while the image's own is being copied: `FINDERS` in `crates/bcm/src/export.rs`.
 - **A name or label of an image can hold what a terminal obeys** (colours, its title, text over other text). Our own messages
   escape names; the engine's log does not. Everything on stderr passes `crates/bcm/src/stderr.rs`, so write there only with
   the usual `eprint!` or `io::stderr()`; text for stdout that the engine made goes through `names::printable()`.

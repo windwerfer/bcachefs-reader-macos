@@ -3,7 +3,7 @@
 //! target disk of limited size.
 
 use crate::doubt::Evidence;
-use crate::host::{Host, Id, System};
+use crate::host::{Host, System, There};
 use crate::out::Out;
 use crate::trust::{self, CutOff};
 use crate::walk::{File as Inode, Listed, MAX_MEMORY, Tree, too_many_names};
@@ -38,6 +38,8 @@ pub const PIECE: usize = 4096;
 struct Node {
     mode: u16,
     size: u64,
+    /// The time of its last change, in seconds; one of its own if it is 0.
+    changed: u64,
     data: Vec<u8>,
     /// It is read in extents of this many bytes, of which these cannot be.
     extent: usize,
@@ -327,6 +329,13 @@ impl TestTree {
         self
     }
 
+    /// @path was changed last at @time, in seconds.
+    pub fn changed_at(mut self, path: &str, time: u64) -> Self {
+        let node = self.find(path);
+        self.nodes.get_mut(&node).unwrap().changed = time;
+        self
+    }
+
     pub fn pipe(self, path: &str) -> Self {
         let mode = PIPE;
         self.add(
@@ -416,6 +425,7 @@ impl Tree for TestTree {
         let bi = InodeUnpacked {
             bi_mode: umode_t(node.mode),
             bi_size: node.size,
+            bi_mtime: node.changed,
             ..InodeUnpacked::default()
         };
         Ok(self.cut_offs(inum).finished(inum, bi))
@@ -562,8 +572,8 @@ impl Tree for TestTree {
         self.memory
     }
 
-    fn time(&self, _: u64) -> (i64, u32) {
-        (1, 0)
+    fn time(&self, t: u64) -> (i64, u32) {
+        (t.max(1) as i64, 0)
     }
 }
 
@@ -655,8 +665,8 @@ impl Host for AppleLike {
         System.remove(at, &Self::led_to(at, name)?)
     }
 
-    fn id(&self, at: BorrowedFd<'_>, name: &[u8]) -> io::Result<Id> {
-        System.id(at, &Self::led_to(at, name)?)
+    fn look(&self, at: BorrowedFd<'_>, name: &[u8]) -> io::Result<There> {
+        System.look(at, &Self::led_to(at, name)?)
     }
 }
 

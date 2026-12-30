@@ -62,9 +62,16 @@ pub fn unreadable_to(fs: &Fs, btree: Btree, at: Bpos) -> Bpos {
             let mut iter = BtreeIter::new_level(t, btree, at, level, BtreeIterFlags::empty());
             Ok(iter.peek(t)?.map(|k| k.k.p))
         });
-        end.ok().flatten().filter(|&end| end >= at)
+        end.ok().flatten()
     };
-    (1..BTREE_MAX_DEPTH).find_map(above).unwrap_or(SPOS_MAX)
+    lowest_end(at, (1..BTREE_MAX_DEPTH).map(above))
+}
+
+/// The first of @ends, those of the nodes that should hold @at from the lowest one up, that can
+/// be true; None is one that cannot be read.
+fn lowest_end(at: Bpos, ends: impl IntoIterator<Item = Option<Bpos>>) -> Bpos {
+    let mut ends = ends.into_iter().flatten();
+    ends.find(|&end| end >= at).unwrap_or(SPOS_MAX)
 }
 
 /// After a good node that ends at @last, got for the key @at, if the keys up to
@@ -94,5 +101,15 @@ mod tests {
         assert_eq!(after(spos(1, 20, 0), at, end), Continue(spos(1, 20, 1)));
         assert_eq!(after(end, at, end), Break(false));
         assert_eq!(after(spos(2, 0, 0), at, end), Break(false));
+    }
+    #[test]
+    fn a_lost_node_ends_where_the_lowest_good_one_above_says() {
+        let at = spos(1, 10, 0);
+        let (near, far) = (spos(1, 20, 0), spos(2, 0, 0));
+        assert_eq!(lowest_end(at, [Some(near), Some(far)]), near);
+        assert_eq!(lowest_end(at, [None, Some(far)]), far);
+        // it ends before what it is to hold
+        assert_eq!(lowest_end(at, [Some(spos(1, 9, 0)), Some(far)]), far);
+        assert_eq!(lowest_end(at, [None, None]), SPOS_MAX);
     }
 }

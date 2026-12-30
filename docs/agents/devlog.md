@@ -133,3 +133,6 @@ One short entry per finished piece of work, append-only, oldest first.
 - 2026-12-30, goal 3: a second `bcm export` into a folder is as honest as the first: it says again what nobody can check (exit 6), names what something of another
   kind stands for (exit 7), and leaves the dates of folders alone to which it adds nothing. New folders have their rights for others at once ([G88](../gaps.md)).
   Numbers in names are written as Finder does. Unit tests on Linux, two images by hand, `check.py` with its stand-in only; no Mac yet.
+- 2026-12-30, goal 3: an export ends also where a long hole or space without data comes before a damaged node of the extents, and where keys without
+  pointers claim 2 TiB each: it steps over them by extent (`crates/bcm/src/extents.rs`), and what lies in the damaged node stays "not read". Before, it
+  read them 1 MiB at a time. Unit tests with a stand-in whose look-ups fail; by hand on Linux three images of a file of 8 TiB ended in seconds.

@@ -3,6 +3,7 @@
 //! target disk of limited size.
 
 use crate::doubt::Evidence;
+use crate::extents::{self, stand_in::Map};
 use crate::host::{Host, System, There};
 use crate::out::Out;
 use crate::trust::{self, CutOff};
@@ -54,6 +55,8 @@ struct Node {
     blind: Range<usize>,
     /// It has no data here.
     hole: Range<usize>,
+    /// Its extents, if they and not the data say what is in it.
+    map: Option<Map>,
     entries: Vec<(Vec<u8>, u64)>,
     doubtful_names: bool,
     /// What its directory says it is, if not what it is.
@@ -296,6 +299,18 @@ impl TestTree {
         self.add(path, node)
     }
 
+    /// A file of @size bytes with the extents @map.
+    pub fn file_mapped(self, path: &str, size: u64, map: Map) -> Self {
+        let node = Node {
+            mode: FILE,
+            size,
+            extent: PIECE,
+            map: Some(map),
+            ..Node::default()
+        };
+        self.add(path, node)
+    }
+
     /// The file @path has no data in @hole.
     pub fn hole(mut self, path: &str, hole: Range<usize>) -> Self {
         let file = self.find(path);
@@ -517,6 +532,10 @@ impl Tree for TestTree {
     fn read(&self, file: Inode<'_>, range: Range<u64>) -> Result<Vec<u8>> {
         self.reads.set(self.reads.get() + 1);
         let node = self.node(file.0)?;
+        if let Some(map) = &node.map {
+            let data = map.read(range);
+            return data.ok_or_else(|| Error::new(Class::Read, "reading file data: EIO"));
+        }
         let range = range.start as usize..range.end as usize;
         let meets = |b: &Range<usize>| b.start < range.end && range.start < b.end;
         unless(node.bad.iter().any(meets), "reading file data")?;
@@ -534,6 +553,9 @@ impl Tree for TestTree {
 
     fn cuts(&self, file: Inode<'_>, range: Range<u64>) -> Option<Vec<u64>> {
         let node = &self.nodes[&file.0.inum];
+        if node.map.is_some() {
+            return None;
+        }
         let blind = node.blind.start as u64..node.blind.end as u64;
         if range.start < blind.end && blind.start < range.end {
             return None;
@@ -544,6 +566,10 @@ impl Tree for TestTree {
 
     fn data_from(&self, file: Inode<'_>, from: u64) -> Option<u64> {
         let node = &self.nodes[&file.0.inum];
+        if let Some(map) = &node.map {
+            let data = extents::data_from(map, from / 512, node.size.div_ceil(512))?;
+            return Some(from.max(data * 512));
+        }
         let hole = node.hole.start as u64..node.hole.end as u64;
         let from = if hole.contains(&from) { hole.end } else { from };
         (from < node.data.len() as u64).then_some(from)
@@ -551,6 +577,9 @@ impl Tree for TestTree {
 
     fn blind_to(&self, file: Inode<'_>, from: u64) -> Option<u64> {
         let node = &self.nodes[&file.0.inum];
+        if let Some(map) = &node.map {
+            return Some(extents::blind_to(map, from / 512)?.saturating_mul(512));
+        }
         let blind = node.blind.start as u64..node.blind.end as u64;
         blind.contains(&from).then_some(blind.end)
     }

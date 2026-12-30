@@ -88,8 +88,8 @@ pub trait Tree {
     fn cuts(&self, file: File<'_>, range: Range<u64>) -> Option<Vec<u64>>;
 
     /// Where the first data of @file at @from or after it is, if there is any: what
-    /// is before it reads as zeroes, also where an extent is longer than its data. @from if
-    /// that cannot be read.
+    /// is before it reads as zeroes, also where an extent is longer than its data. If where the
+    /// extents are cannot be read, the first place of which that is so.
     fn data_from(&self, file: File<'_>, from: u64) -> Option<u64>;
 
     /// If nothing of @file at @from can be read, whether its extent is damaged or where the

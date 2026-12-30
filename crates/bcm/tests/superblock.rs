@@ -118,7 +118,7 @@ fn a_changed_bit_in_one_copy_is_damage() {
     assert_eq!(code, Some(6), "{said}");
     assert!(out.contains("Internal UUID:"), "{out}");
     assert!(
-        said.contains("(Damaged: the superblock: its copies differ)"),
+        said.contains("bcm: Part of the disk's index is damaged"),
         "{said}"
     );
 }
@@ -127,8 +127,7 @@ fn a_changed_bit_in_one_copy_is_damage() {
 /// differ nothing in it can be verified.
 #[test]
 fn copies_that_differ_put_all_in_doubt() {
-    let why = "the index that leads to it is damaged, or not all of it could be read (all of it)";
-    let named = format!("bcm: not verified: /lost+found: {why}");
+    const SAID: &str = "Part of the disk's index is damaged, and files may be missing.";
     for (name, changed) in [("sound", 0), ("doubted", 1 << 6)] {
         let made = Made::new(name, LABEL, changed).unwrap();
         let want = Some(if changed == 0 { 0 } else { 6 });
@@ -137,7 +136,7 @@ fn copies_that_differ_put_all_in_doubt() {
         let (code, out, said) = made.0.asked(&["list", "-R"], None).unwrap();
         assert_eq!(code, want, "{said}");
         assert!(out.ends_with(" lost+found\n"), "{out}");
-        assert_eq!(said.contains(&named), doubted, "{said}");
+        assert_eq!(said.contains(SAID), doubted, "{said}");
 
         let to = made.0.0.with_extension("export");
         let (code, _, said) = made.0.asked(&["export"], Some(&to)).unwrap();
@@ -145,11 +144,7 @@ fn copies_that_differ_put_all_in_doubt() {
         let _ = std::fs::remove_dir_all(&to);
         assert_eq!(code, want, "{said}");
         assert!(there);
-        assert_eq!(
-            said.contains("bcm: not verified: /lost+found: "),
-            doubted,
-            "{said}"
-        );
+        assert_eq!(said.contains(SAID), doubted, "{said}");
     }
 }
 
@@ -163,7 +158,10 @@ fn a_changed_place_of_the_first_copy_is_damage() {
     let moved = Made::with("moved", 2, FIRST, 1 << 3).unwrap();
     let (code, _, said) = moved.shown().unwrap();
     assert_eq!(code, Some(6), "{said}");
-    assert!(said.contains("its copies differ)"), "{said}");
+    assert!(
+        said.contains("bcm: Part of the disk's index is damaged"),
+        "{said}"
+    );
 }
 
 /// It looks like a newer superblock whose other copies were not written any more.

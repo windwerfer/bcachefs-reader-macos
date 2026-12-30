@@ -57,7 +57,7 @@ pub fn salvage(
 mod tests {
     use super::*;
     use crate::test_tree::{PIECE, TestTree};
-    use crate::walk::resolve;
+    use crate::walk::follow;
 
     const EXTENT: usize = PIECE / 8;
 
@@ -65,7 +65,8 @@ mod tests {
     /// what is missing, and how many reads it took.
     fn salvaged(data: &[u8], bad: &[usize]) -> (Vec<u8>, u64, u64) {
         let img = TestTree::new().file_bad("f", data, EXTENT, bad);
-        let (inum, bi) = resolve(&img, &[b"f".to_vec()]).unwrap();
+        let way = follow(&img, &[b"f".to_vec()]).unwrap();
+        let (inum, bi) = (way.inum, way.inode);
         let (got, missing) = salvage(
             &img,
             (inum, &bi),
@@ -118,7 +119,8 @@ mod tests {
             512,
             9999,
         ]);
-        let (inum, bi) = resolve(&img, &[b"f".to_vec()]).unwrap();
+        let way = follow(&img, &[b"f".to_vec()]).unwrap();
+        let (inum, bi) = (way.inum, way.inode);
         let (got, missing) = salvage(
             &img,
             (inum, &bi),
@@ -135,7 +137,8 @@ mod tests {
         // what can be read again begins in the middle of a piece
         let good = (PIECES - 2) * PIECE + PIECE / 2;
         let img = TestTree::new().file_blind("f", &data, 0..good);
-        let (inum, bi) = resolve(&img, &[b"f".to_vec()]).unwrap();
+        let way = follow(&img, &[b"f".to_vec()]).unwrap();
+        let (inum, bi) = (way.inum, way.inode);
         let (mut stepped, mut lost) = (Stepped::default(), 0);
         for range in crate::walk::pieces(data.len() as u64, PIECE as u64) {
             if img.read((inum, &bi), range.clone()).is_err() {

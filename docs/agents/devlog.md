@@ -111,3 +111,6 @@ One short entry per finished piece of work, append-only, oldest first.
   as Linux allows ([works](../works.md)). Found: a name of dots only was let through; the guard gave the port away if `/sbin/mount` failed once. In the trial an attack now has to succeed where no door is, and
   one that is left out is a failure. Not run on a Mac.
 - 2026-12-30, goal 3: the same ran on two of GitHub's Macs with a second account, which was refused everywhere ([works](../works.md)).
+- 2026-12-30, goal 3: files that nobody can check are copied under their own names, listed and counted in one sentence, exit 6; `cat`, `list` and the
+  mount give them too. `--rescue` is for damaged files only. The long advice, "the damage may be why" and the names of btrees are off the screen; the
+  btrees are in the list. Unit tests pass on Linux. `scripts/images/` still expects the old words and names, so its checks fail until they are changed.

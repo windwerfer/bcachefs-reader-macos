@@ -46,8 +46,7 @@ const LISTINGS: usize = 4;
 const PIECES: usize = 4;
 /// The most memory that one of those listings takes, in bytes: some millions of names.
 const MAX_LISTING: u64 = 256 << 20;
-/// The most files, or names, of which is kept what became of them. Once that many files
-/// were refused no other is opened: it may be one that was, and is not kept.
+/// The most files, or names, of which is kept what became of them.
 const MAX_KNOWN: usize = 1 << 16;
 /// The most inodes kept.
 const MAX_INODES: usize = 1 << 13;
@@ -196,6 +195,8 @@ pub struct Server<'a, 'e> {
     good: HashSet<SubvolInum>,
     /// The files and directories that were refused.
     bad: HashSet<SubvolInum>,
+    /// Those given though nobody can check them.
+    unchecked: HashSet<SubvolInum>,
     /// The names in directories of which that was said, and the files with a note.
     bad_names: HashSet<(SubvolInum, Vec<u8>)>,
     noted: HashSet<SubvolInum>,
@@ -230,6 +231,7 @@ impl<'a, 'e> Server<'a, 'e> {
             bad: HashSet::new(),
             bad_names: HashSet::new(),
             noted: HashSet::new(),
+            unchecked: HashSet::new(),
             max_known: MAX_KNOWN,
             max_listing: MAX_LISTING,
             inodes: HashMap::new(),
@@ -450,12 +452,6 @@ impl<'a, 'e> Server<'a, 'e> {
             Some(name) => add(&mut self.bad_names, (inum, name.to_vec()), max),
             None => add(&mut self.bad, inum, max),
         };
-        if new && name.is_none() && self.bad.len() == max {
-            self.report.say(format_args!(
-                "{max} files and folders were refused: from here on only files that are known to \
-                 be good are opened"
-            ));
-        }
         new.then(|| called(inum, name))
     }
 
@@ -614,7 +610,15 @@ impl<'a, 'e> Server<'a, 'e> {
             let inum = inum.ok_or_else(|| Error::new(Class::Read, "listed but not found"))?;
             let bi = self.img.inode(inum)?;
             self.known((inum, &bi))?;
-            self.img.names_back(dir, name).refused()?;
+            let entry = self.img.names_back(dir, name);
+            // it can be one above @dir: a program would go down in circles
+            if entry.conflict.is_some() && bi.is_dir() {
+                return Err(Error::new(Class::Read, entry.why()));
+            }
+            if entry.verdict().is_some() && add(&mut self.unchecked, inum, self.max_known) {
+                self.report
+                    .unchecked(&called(dir.0, Some(name)), entry.why());
+            }
             Ok((inum, bi))
         });
         match read {
@@ -672,7 +676,7 @@ impl<'a, 'e> Server<'a, 'e> {
         Ok(())
     }
 
-    /// An error if there is anything against @file. A read can find more, so also to be
+    /// An error if @file is known to be damaged. A read can find more, so also to be
     /// asked after it.
     fn trusted(&mut self, (inum, bi): File<'_>) -> Result<(), Status> {
         let img = self.img;
@@ -683,12 +687,15 @@ impl<'a, 'e> Server<'a, 'e> {
         if self.good.contains(&inum) {
             return Ok(());
         }
-        if self.bad.contains(&inum) || self.bad.len() >= self.max_known {
+        if self.bad.contains(&inum) {
             return Err(Status::Io);
         }
         let evidence = img.evidence((inum, bi));
         let refused = evidence.refused();
         refused.map_err(|e| self.refuse(inum, None, &e.msg))?;
+        if evidence.verdict().is_some() && add(&mut self.unchecked, inum, self.max_known) {
+            self.report.unchecked(&called(inum, None), evidence.why());
+        }
         if let Some(why) = evidence.noted
             && add(&mut self.noted, inum, self.max_known)
         {
@@ -789,11 +796,13 @@ impl<'a, 'e> Server<'a, 'e> {
             Ok(()) if entries.len() < all => {
                 Some("a name in it is empty or has a `/` in it: the image is damaged".into())
             }
-            Ok(()) if self.img.doubtful_names(dir.0) => {
-                Some("the index of its names is damaged: some may be missing".into())
-            }
             Ok(()) => None,
         };
+        if self.img.doubtful_names(dir.0) && add(&mut self.unchecked, dir.0, self.max_known) {
+            let why = "the index of its names is damaged";
+            self.report
+                .unchecked_folder(&called(dir.0, None), true, why);
+        }
         let names: Vec<_> = entries.into_iter().map(|e| e.name).collect();
         let mut hash = DefaultHasher::new();
         names.hash(&mut hash);
@@ -1488,8 +1497,7 @@ mod tests {
     fn what_cannot_be_trusted_is_not_opened() {
         for img in [
             TestTree::new().file("f", b"1").doubtful("f", 1).damaged(),
-            TestTree::new().file("f", b"1").unverified("f"),
-            TestTree::new().file("f", b"").cut_offs_unread(),
+            TestTree::new().file("f", b"1").cut_off_file("f"),
         ] {
             let (code, _) = served(&img, |c| {
                 let f = c.at("f");
@@ -1502,32 +1510,59 @@ mod tests {
     }
 
     #[test]
-    fn once_too_many_were_refused_only_what_is_known_to_be_good_is_opened() {
-        let mut img = TestTree::new().file("good", b"1").file("new", b"1");
+    fn what_nobody_can_check_is_opened_and_counted_once() {
+        let one = TestTree::new().file("f", b"1");
+        for img in [
+            one.unverified("f"),
+            TestTree::new().file("f", b"1").cut_offs_unread(),
+            TestTree::new().file("f", b"1").wrong_entry("f"),
+        ] {
+            let (code, said) = served(&img, |c| {
+                let f = c.at("f");
+                c.ok(4, &[Bytes(&f), N(READ)]);
+                for _ in 0..2 {
+                    assert_eq!(c.read(&f, 0, 9), (b"1".to_vec(), true));
+                    c.server.good.clear();
+                }
+            });
+            assert_eq!(code, 6, "{said}");
+            let index = "bcm: Part of the disk's index is damaged. 1 file could not be checked.\n";
+            assert!(said.ends_with(index), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_folder_whose_names_are_damaged_ends_without_an_error() {
+        let img = TestTree::new().file("a", b"").doubtful_dir("/");
+        let (code, said) = served(&img, |c| {
+            let root = c.root();
+            let (entries, end) = c.page(&root, 0, false, 4096);
+            assert_eq!((entries.len(), end), (3, true));
+        });
+        assert_eq!(code, 6, "{said}");
+        let index = "bcm: Part of the disk's index is damaged, and files may be missing.\n";
+        assert!(said.ends_with(index), "{said}");
+    }
+
+    #[test]
+    fn many_refused_files_hold_back_no_good_one() {
+        let mut img = TestTree::new().file("new", b"1");
         let bad = ["a", "b", "c", "d", "e"];
         for name in bad {
             img = img.file_cut(name, &[1; PIECE * 2], PIECE);
         }
-        let (code, said) = served(&img, |c| {
+        let (code, _) = served(&img, |c| {
             c.server.max_known = bad.len() - 1;
-            let (good, new, bad) = (c.at("good"), c.at("new"), bad.map(|n| c.at(n)));
-            let io = Status::Io as u32;
-            assert_eq!(c.read(&good, 0, 9).0, b"1");
-            assert_eq!(c.read(&bad[4], 0, 1).0, [1]);
-            for file in &bad {
-                let cut = Long(PIECE as u64);
-                assert_eq!(c.no(6, &[Bytes(file), cut, N(1)]), io);
+            for file in bad.map(|n| c.at(n)) {
+                for _ in 0..2 {
+                    let cut = Long(PIECE as u64);
+                    assert_eq!(c.no(6, &[Bytes(&file), cut, N(1)]), Status::Io as u32);
+                }
             }
-            // also the last, which there was no room for: its start could be read before
-            for file in bad.iter().chain([&new]) {
-                assert_eq!(c.no(6, &[Bytes(file), Long(0), N(1)]), io);
-                assert_eq!(c.no(4, &[Bytes(file), N(READ)]), io);
-            }
-            assert_eq!(c.read(&good, 0, 9).0, b"1");
+            let new = c.at("new");
+            assert_eq!(c.read(&new, 0, 9).0, b"1");
         });
         assert_eq!(code, 6);
-        let line = "bcm: 4 files and folders were refused: ";
-        assert_eq!(said.matches(line).count(), 1, "{said}");
     }
 
     #[test]
@@ -1610,17 +1645,20 @@ mod tests {
             .file("lost", b"1")
             .misplaced("lost")
             .file("good", b"1");
-        let bad = ["cut", "dir", "gone", "huge", "kind", "lost", "other"];
+        let bad = ["cut", "dir", "gone", "huge", "lost"];
         let (code, said) = served(&img, |c| {
             let root = c.root();
             let (entries, end) = c.page(&root, 0, true, 4096);
-            assert_eq!((entries.len(), end), (2 + bad.len() + 1, true));
+            assert_eq!((entries.len(), end), (2 + bad.len() + 3, true));
             let handles: Vec<_> = bad.iter().map(|n| stands_in(c, n.as_bytes())).collect();
             let all: HashSet<_> = handles.iter().collect();
             assert_eq!(all.len(), bad.len());
             let good = c.at("good");
             assert!(!handles.contains(&good));
-            assert_eq!(c.read(&good, 0, 9), (b"1".to_vec(), true));
+            // a file is given, though nobody can check it
+            for given in [good, c.at("kind"), c.at("other")] {
+                assert_eq!(c.read(&given, 0, 9), (b"1".to_vec(), true));
+            }
             // what is not in the image is not there
             let args = [Bytes(&root), Bytes(b"none")];
             assert_eq!(c.no(3, &args), Status::NoEntry as u32);
@@ -1631,6 +1669,7 @@ mod tests {
             assert_eq!(said.matches(&line).count(), 1, "{name}: {said}");
         }
         assert_eq!(said.matches("bcm: not read: ").count(), bad.len(), "{said}");
+        assert!(said.contains(" 2 files could not be checked"), "{said}");
     }
 
     #[test]
@@ -1680,7 +1719,6 @@ mod tests {
     fn a_folder_that_may_have_more_does_not_end() {
         for img in [
             TestTree::new().file("a", b"").cut_dir("/"),
-            TestTree::new().file("a", b"").doubtful_dir("/"),
             TestTree::new().file("a", b"").file_named(b"b/c", b""),
         ] {
             let (code, _) = served(&img, |c| {

@@ -71,6 +71,9 @@ pub trait Tree {
     /// Whether what was read so far may be wrong: also sizes, then.
     fn damaged(&self) -> bool;
 
+    /// What exactly is damaged, for an expert.
+    fn details(&self) -> Option<String>;
+
     /// Whether one of its disks was not given: what cannot be read may be there.
     fn disk_missing(&self) -> bool;
 
@@ -162,19 +165,16 @@ pub fn follow(img: &dyn Tree, path: &[Vec<u8>]) -> Result<Way> {
         inode: img.inode(SubvolInum::ROOT)?,
         entries: Evidence::default(),
     };
-    // after a wrong entry nobody knows what is there
-    let none = |way: &Way, to: &[Vec<u8>], what: &str| match way.entries.refused() {
-        Err(e) => of(to, e),
-        Ok(()) => Error::new(Class::NotFound, format!("{}: {what}", shown(to))),
-    };
+    let none =
+        |to: &[Vec<u8>], what: &str| Error::new(Class::NotFound, format!("{}: {what}", shown(to)));
     for (i, name) in path.iter().enumerate() {
         if Kind::from_mode(mode(&way.inode)) != Some(Kind::Dir) {
-            return Err(none(&way, &path[..i], "not a directory"));
+            return Err(none(&path[..i], "not a directory"));
         }
         let dir = (way.inum, &way.inode);
         let inum = img
             .lookup(dir.0, dir.1, name)?
-            .ok_or_else(|| none(&way, &path[..=i], "no such file or directory"))?;
+            .ok_or_else(|| none(&path[..=i], "no such file or directory"))?;
         let inode = img.inode(inum)?;
         let entry = img.names_back(dir, name);
         way = Way {
@@ -186,21 +186,9 @@ pub fn follow(img: &dyn Tree, path: &[Vec<u8>]) -> Result<Way> {
     Ok(way)
 }
 
-/// follow(), but an error if there is anything against an entry on the way.
-pub fn resolve(img: &dyn Tree, path: &[Vec<u8>]) -> Result<(SubvolInum, InodeUnpacked)> {
-    let way = follow(img, path)?;
-    way.entries.refused().map_err(|e| of(path, e))?;
-    Ok((way.inum, way.inode))
-}
-
-/// The error that @inum, at @path, is @no kind that the command can use: the user's
-/// mistake, or damage if nobody can verify the inode that says so.
-pub fn other_kind(img: &dyn Tree, path: &[Vec<u8>], inum: SubvolInum, no: &str) -> Error {
-    let what = format!("{}: {no}", shown(path));
-    match img.inode_evidence(inum).refused() {
-        Ok(()) => Error::new(Class::Usage, what),
-        Err(e) => Error::new(e.class, format!("{what}: {}", e.msg)),
-    }
+/// The error that what is at @path is @no kind that the command can use.
+pub fn other_kind(path: &[Vec<u8>], no: &str) -> Error {
+    Error::new(Class::Usage, format!("{}: {no}", shown(path)))
 }
 
 pub fn kind(bi: &InodeUnpacked) -> Result<Kind> {
@@ -435,8 +423,11 @@ pub fn walk(
                 }
                 Ok(())
             });
-            if let Some(verdict) = unsure.verdict() {
-                report.bad_file(&shown, verdict, false, unsure.why());
+            if unsure.verdict().is_some() {
+                match folder {
+                    true => report.unchecked_folder(&shown, false, unsure.why()),
+                    false => report.unchecked(&shown, unsure.why()),
+                }
             }
             report.past_unread(&shown, visited, folder)?;
         }

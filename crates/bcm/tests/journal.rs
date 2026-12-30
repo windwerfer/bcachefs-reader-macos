@@ -414,8 +414,7 @@ fn assert_commands(made: &Image, code: i32, words: &str, last: &str) -> Result<(
         assert!(said.contains(last), "{said}");
     }
     let (got, out, said) = made.asked(&["cat"], Some("/d0/f".as_ref()))?;
-    let want = if code == 0 { 5 } else { code };
-    assert_eq!((got, out.as_str()), (Some(want), ""), "{said}");
+    assert_eq!((got, out.as_str()), (Some(5), ""), "{said}");
     assert!(said.contains(words), "{said}");
     let (got, _, said) = made.asked(&["subvolumes"], None)?;
     assert_eq!(got, Some(code), "{said}");

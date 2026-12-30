@@ -2,6 +2,12 @@
 
 Engineering choices agents made on their own, dated, newest first, one or two lines with the reason.
 
+- 2026-12-30: The mount gives a file whose entry contradicts it, but still no folder (a stand-in, exit 6): the entry can lead to a folder above,
+  and a program that goes through the drive would not come to an end. `export` and `list -R` enter each folder once, so they give it.
+- 2026-12-30: "and files may be missing" is said if the index of names, inodes, subvolumes or snapshots is damaged, or damage cannot be tied to one
+  index (the journal, a root), as each of these can hold whole folders. A path that is not found is exit 5 on any image (this replaces 2026-12-25).
+- 2026-12-30: A special file is still "not read" if its entry contradicts it: it may be a file, and nothing of it is copied. A file that nobody can
+  check and for which the target has no room is skipped as damaged: its size may be wrong.
 - 2026-12-29: `bcm mount --finder-name` lets in only connections that the kernel made, not whoever knows a secret: macOS tells every user the root's
   handle ([pitfall](../pitfalls.md)). For that reason MNT may be asked more than once, nothing is held back until the mount is done, and
   the handle is not compared in constant time: none of it would keep anybody out who got that far. The private socket stays the default.
@@ -87,8 +93,8 @@ Engineering choices agents made on their own, dated, newest first, one or two li
   crate looked at, `nfsserve` (BSD-3-Clause), brings tokio and other crates. Others were not compared closely.
 - 2026-12-25: It is a command of `bcm`, not a crate of its own: the rules for damage, the tree and its tests are private to that
   crate. The part that needs no filesystem is in `bcm-core`, as for the other commands.
-- 2026-12-25: A mount trusts no more than `cat` does: a damaged file, or one that cannot be verified, fails when it is opened and at each
-  read, and the end of a folder that may have more is an I/O error. A name that may lead to the wrong file is listed and leads nowhere (newer: a stand-in, above).
+- 2026-12-25: A mount trusts no more than `cat` does: a damaged file fails when it is opened and at each read, and the end of a folder that
+  cannot be read whole is an I/O error. A name that may lead to the wrong file is listed and leads nowhere (newer: a stand-in, above).
 - 2026-12-25: Files in the mount belong to its user, with the image's mode bits but no setuid, setgid or sticky; reading is allowed
   whatever the bits say, as this user can read the image anyway.
 - 2026-12-25: Mount options: `soft` and `deadtimeout=60`, so that a server that is gone gives an error and not a hang (newer: above); `actimeo=3600`, as
@@ -123,12 +129,8 @@ Engineering choices agents made on their own, dated, newest first, one or two li
 - 2026-12-25: `bcm list` names each entry whose inode nobody can verify, by what `export` asks too: the nodes that lead to the
   inode, and damage that is tied to no file. It prints the line all the same. That is one more look at those nodes for each entry,
   on a sound image too: a cheaper test first could miss a node whose damage is seen only when it is read.
-- 2026-12-25: A path that is not found gives exit code 6 if anything a path is looked up through is known to be damaged,
-  anywhere in the image: the four btrees of names, inodes, subvolumes and snapshots, the journal or the superblock. Whether it is
-  the very node is not asked: a wrong 6 on a damaged image costs less than a wrong 5. Damage to the data alone leaves it 5.
 - 2026-12-25: `bcm` compares the copies of a superblock only if that has no checksum: with one, `fs/` refuses a damaged copy
-  itself. Copies that differ make every file of an export "not verified", so one changed bit in one copy is enough for
-  an export to skip every file, and `--rescue` saves them: the fields hold what all times and sizes are counted
+  itself. Copies that differ make every file of an export one that nobody can check, exit code 6: the fields hold what all times and sizes are counted
   in. Each copy is read through `fs/`'s own option `sb`, so no upstream file changes ([G37](../gaps.md)).
 - 2026-12-25: `hostile.py` is a program of its own beside `check.py`, whose reader and bundle it uses, and an option of `check.sh`:
   it judges by other rules, and needs nothing built or recorded that is not there. A copy is compared with the image and its

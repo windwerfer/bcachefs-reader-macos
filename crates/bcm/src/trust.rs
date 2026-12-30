@@ -58,14 +58,22 @@ pub fn named(at: Place, d_type: DType, bi: &InodeUnpacked) -> Named {
 
 /// Against an entry that its inode does not know.
 pub fn wrong_entry() -> Evidence {
-    against("its inode names another place as its own, so this name may lead to the wrong file")
+    conflict("its inode names another place as its own, so this name may lead to the wrong file")
 }
 
 /// Against an entry whose inode is of another kind.
 pub fn other_kind() -> Evidence {
-    against(
+    conflict(
         "its directory and its inode disagree on what it is, a file, a folder or something else",
     )
+}
+
+/// Nobody can tell which of the two is right.
+fn conflict(why: &'static str) -> Evidence {
+    Evidence {
+        conflict: Some(why),
+        ..Evidence::default()
+    }
 }
 
 fn against(why: &str) -> Evidence {

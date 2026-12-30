@@ -659,6 +659,10 @@ impl Tree for Image {
         self.damage(false).is_some()
     }
 
+    fn details(&self) -> Option<String> {
+        self.damage(false)?.details()
+    }
+
     fn disk_missing(&self) -> bool {
         let (given, disks) = devices_given(self.fs());
         given < disks

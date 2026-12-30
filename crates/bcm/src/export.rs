@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 //! `export`: the tree below a directory of the image, written to the host.
 
-use crate::doubt::{Evidence, Verdict};
+use crate::doubt::Evidence;
 use crate::ending::Good;
 use crate::host::{Dirs, Host, Id, Spot, id_of, refuses_name, set_link_time, set_mode, set_time};
 use crate::lost::{Lost, saved_name};
@@ -31,8 +31,8 @@ use std::rc::Rc;
 pub struct How {
     /// The most to write, in bytes.
     pub max_output: u64,
-    /// Save what can be read of the files not known to be good, and leave out the
-    /// others, which an export before gave.
+    /// Save what can be read of the damaged files, and leave out the others, which an
+    /// export before gave.
     pub rescue: bool,
     /// Those too.
     pub all: bool,
@@ -50,7 +50,8 @@ impl How {
 /// said. Special files are left out, and each one is said. What cannot be read is
 /// noted in @report, and the rest is exported; at
 /// the end all that is not there, or not whole, goes to a list.
-/// A damaged file is not exported, or to be rescued under the name of a part.
+/// A damaged file is not exported, or to be rescued under the name of a part. One that
+/// nobody can check is exported like a good one, and counted.
 /// Links come last, so that nothing is ever written with one in place; the modes
 /// and times of directories after them.
 /// The sizes of all files are checked first too: more than @max_output exports
@@ -124,7 +125,9 @@ pub fn export(
     });
     export.finish_folders(report);
     let files = export.files;
-    report.ended(files, how.rescue, stopped, |text| export.write_list(text));
+    report.ended(files, how.rescue, stopped, img.details(), |text| {
+        export.write_list(text)
+    });
     done
 }
 
@@ -134,7 +137,7 @@ fn planned(img: &dyn Tree, path: &[Vec<u8>], report: &mut Report<'_>) -> Result<
     let way = follow(img, path)?;
     let (top, top_u) = (way.inum, way.inode);
     if kind(&top_u).map_err(|e| of(path, e))? != Kind::Dir {
-        return Err(other_kind(img, path, top, "not a directory"));
+        return Err(other_kind(path, "not a directory"));
     }
     let mut plan = Plan::new((top, &top_u), img.memory());
     report.keep();
@@ -166,14 +169,12 @@ fn doubted_above(img: &dyn Tree, path: &[Vec<u8>], report: &mut Report<'_>) -> H
     if !(0..=path.len()).any(bad) {
         return HashSet::new();
     }
-    report.unread_folder(&shown(path), DOUBTFUL_NAMES);
+    report.unchecked_folder(&shown(path), true, DOUBTFUL_NAMES);
     HashSet::from([TOP])
 }
 
 const DOUBTFUL_NAMES: &str =
     "what the image says of the names in it is damaged: some may be missing";
-
-const MAY_BE_WRONG: &str = "the mode and the time of this folder may be wrong";
 
 /// @name with small letters: near enough to how a Mac compares names to choose one
 /// that no entry of the image will want.
@@ -208,8 +209,8 @@ struct Part {
 
 /// Why an entry was not exported whole.
 enum Failed<'a> {
-    /// It is not known to be good: why, and whether what could be read is kept.
-    Bad(Verdict, bool, String),
+    /// It is damaged: whether what could be read is kept, and why.
+    Bad(bool, String),
     /// The host does not take it.
     Host(io::Error),
     /// The host does not take its name, or has it already for another entry: why.
@@ -294,6 +295,12 @@ impl<'a> Export<'a> {
 
     /// What was @found of @e, which is copied, said if there is anything to say.
     fn note(&mut self, e: &Planned, found: Evidence, report: &mut Report<'_>) {
+        if found.verdict().is_some() {
+            report.unchecked(
+                &self.shown(e),
+                found.reasons(self.lost().damaged()).join("; "),
+            );
+        }
         if let Some(why) = found.noted {
             self.files.noted += 1;
             report.noted(&self.shown(e), why);
@@ -311,11 +318,11 @@ impl<'a> Export<'a> {
                 self.files.absent += u64::from(!there);
             }
             Failed::TooLarge(why) => report.too_large(&path, why),
-            Failed::Bad(verdict, kept, why) => {
+            Failed::Bad(kept, why) => {
                 if kept {
                     self.room = self.room.saturating_sub(e.inode.bi_size);
                 }
-                report.bad_file(&path, verdict, kept, why);
+                report.damaged_file(&path, kept, why);
             }
             Failed::Name(why) => report.refused_name(&path, why + &self.with_all_in(e)),
             Failed::Unnamed(why, part) => report.unwritten(
@@ -534,16 +541,16 @@ impl<'a> Export<'a> {
         let mut lost = self.lost();
         let sure = e.listed == Some(e.kind) && e.entry.verdict().is_none();
         let path = self.shown(e);
-        if let Some(verdict) = self.suspect(e, &mut lost).filter(|_| !sure) {
-            report.bad_file(&path, verdict, false, lost.skipped());
+        self.suspect(e, &mut lost);
+        if !sure && lost.verdict().is_some() {
+            report.damaged_file(&path, false, lost.reasons());
         } else if self.how.good() {
             report.unsupported(&path, "a special file");
         }
     }
 
-    /// The link @e, to whatever it leads to. One that is not known to be good is
-    /// like such a file; but what is known to be damaged leads nowhere, so it is
-    /// never saved.
+    /// The link @e, to whatever it leads to. One that is known to be damaged leads
+    /// nowhere, so it is never saved.
     fn link(&mut self, e: &'a Planned, report: &mut Report<'_>) -> Done<'a, ()> {
         let read = self.img.readlink(e.inum, &e.inode);
         let mut lost = self.lost();
@@ -555,13 +562,11 @@ impl<'a> Export<'a> {
                 Vec::new()
             }
         };
-        match lost.verdict() {
-            None if !self.how.good() => return Err(self.good_one(e)),
-            None => {}
-            Some(Verdict::Unverified) if self.how.rescue => {
-                return Err(self.save_link(e, &to, &lost, report));
-            }
-            Some(_) => return Err(bad(&lost, |why| why)),
+        if lost.is_damaged() {
+            return Err(bad(&lost, |why| why));
+        }
+        if !self.how.good() {
+            return Err(self.good_one(e));
         }
         let spot = self.spot(e).map_err(Failed::Host)?;
         match self.target.link(&to, spot.dir.as_fd(), &spot.name) {
@@ -576,43 +581,6 @@ impl<'a> Export<'a> {
                 self.note(e, lost.evidence, report);
                 Ok(())
             }
-        }
-    }
-
-    /// The link @e to @to saved under the name of one that cannot be verified, as
-    /// @lost says; what to report.
-    fn save_link(
-        &mut self,
-        e: &'a Planned,
-        to: &[u8],
-        lost: &Lost,
-        report: &mut Report<'_>,
-    ) -> Failed<'a> {
-        let spot = match self.need(e.above) {
-            Ok(()) => self.spot(e),
-            Err(why) => return why,
-        };
-        let spot = match spot {
-            Ok(spot) => spot,
-            Err(why) => return Failed::Host(why),
-        };
-        let taken = |e: &io::Error| e.kind() == io::ErrorKind::AlreadyExists;
-        let mut saved = Err(io::ErrorKind::AlreadyExists.into());
-        for place in self.places(e, &spot, Verdict::Unverified) {
-            let made = self.target.link(to, spot.dir.as_fd(), &place.spot.name);
-            saved = made.map(|()| place);
-            if !saved.as_ref().is_err_and(taken) {
-                break;
-            }
-        }
-        match saved {
-            Ok(place) => {
-                self.link_made(e, &place.spot, report);
-                let kept = lost.kept(e.inode.bi_size, &place.told);
-                Failed::Bad(Verdict::Unverified, true, kept)
-            }
-            Err(why) if !taken(&why) && ends_the_export(&why) => Failed::Host(why),
-            Err(why) => bad(lost, |lost| format!("{lost}; not saved: {why}")),
         }
     }
 
@@ -637,9 +605,9 @@ impl<'a> Export<'a> {
         let damaged = self.lost().damaged();
         let entry = e.entry.reasons(damaged).join("; ");
         if !above && !entry.is_empty() {
-            report.unread_folder(&path, entry);
+            report.unchecked_folder(&path, self.img.doubtful_names(e.inum), entry);
         } else if !above && (self.img.doubtful_names(e.inum) || file()) {
-            report.unread_folder(&path, DOUBTFUL_NAMES);
+            report.unchecked_folder(&path, true, DOUBTFUL_NAMES);
         } else {
             // below a doubted directory its own entry has not been said yet
             let mut why = entry;
@@ -647,7 +615,7 @@ impl<'a> Export<'a> {
                 why = evidence.reasons(damaged).join("; ");
             }
             if !why.is_empty() {
-                report.unverified_folder(&path, format_args!("{why}; {MAY_BE_WRONG}"));
+                report.unchecked_folder(&path, false, why);
             }
             if !above {
                 return;
@@ -665,13 +633,12 @@ impl<'a> Export<'a> {
     }
 
     /// Whether something but its reads is against @e; what to @lost.
-    fn suspect(&self, e: &Planned, lost: &mut Lost) -> Option<Verdict> {
+    fn suspect(&self, e: &Planned, lost: &mut Lost) {
         let file = self.img.evidence((e.inum, &e.inode));
         lost.evidence = file.and(e.entry.clone());
         if self.doubted.contains(&e.above) {
             lost.evidence.index.get_or_insert("names".into());
         }
-        lost.verdict()
     }
 
     /// The file @e. It has a name that says it is a part until it is whole, and keeps
@@ -702,10 +669,14 @@ impl<'a> Export<'a> {
         self.attributes(e, f, report);
     }
 
-    /// Whether @e is not known to be good. Read only if nothing else says so, and
+    /// Whether @e is damaged. Read only if nothing else says so, and
     /// only where it has data: its size may be any.
     fn to_rescue(&self, e: &Planned) -> bool {
-        let suspect = || self.suspect(e, &mut self.lost()).is_some();
+        let suspect = || {
+            let mut lost = self.lost();
+            self.suspect(e, &mut lost);
+            lost.is_damaged()
+        };
         let (file, size) = ((e.inum, &e.inode), e.inode.bi_size);
         let unreadable = || {
             let mut from = 0;
@@ -736,7 +707,7 @@ impl<'a> Export<'a> {
         let mut lost = self.lost();
         let worthless = |lost: &Lost| match rescue {
             true => lost.why.is_some() && lost.unread == size,
-            false => lost.any(),
+            false => lost.is_damaged(),
         };
         let not_kept = |why: String| match unnamed {
             true => {
@@ -762,7 +733,7 @@ impl<'a> Export<'a> {
             Err(_) if worthless(&lost) => {
                 return Err(bad(&lost, |why| gone(self.target, at, not_kept(why))));
             }
-            Err(why) if is_full(&why) && (lost.any() || self.suspect(e, &mut lost).is_some()) => {
+            Err(why) if is_full(&why) && self.doubted_size(e, &mut lost) => {
                 let no_room = |lost: String| {
                     format!(
                         "{lost}; its size of {size} bytes may be wrong too, and has no room in \
@@ -773,9 +744,8 @@ impl<'a> Export<'a> {
             }
             Err(why) => return Err(Failed::Host(removed(self.target, at, why))),
         }
-        if let Some(verdict) = lost.verdict() {
-            let told = self.unverified(e, to, place, verdict);
-            return Err(Failed::Bad(verdict, true, lost.kept(size, &told)));
+        if lost.is_damaged() {
+            return Err(Failed::Bad(true, lost.kept(size, &place.told)));
         }
         match self.target.rename(to.dir.as_fd(), &at.name, &to.name) {
             Ok(()) => Ok(lost.evidence),
@@ -784,6 +754,14 @@ impl<'a> Export<'a> {
             }
             Err(why) => Err(Failed::Unnamed(why, place.spot.path)),
         }
+    }
+
+    /// Whether there is anything against @e, so that its size may be wrong; what to @lost.
+    fn doubted_size(&self, e: &Planned, lost: &mut Lost) -> bool {
+        if lost.verdict().is_none() {
+            self.suspect(e, lost);
+        }
+        lost.verdict().is_some()
     }
 
     /// @e to @out, up to the first place that cannot be read, or with @rescue
@@ -838,7 +816,7 @@ impl<'a> Export<'a> {
 
     /// The names beside @to for what is saved of @e, but for those that an entry
     /// of the image has.
-    fn places(&self, e: &Planned, to: &Spot, verdict: Verdict) -> impl Iterator<Item = Place> {
+    fn places(&self, e: &Planned, to: &Spot) -> impl Iterator<Item = Place> {
         // what is not UTF-8 is given as list prints it: a Mac takes no other
         let name = match std::str::from_utf8(&to.name) {
             Ok(name) => name.to_owned(),
@@ -846,12 +824,12 @@ impl<'a> Export<'a> {
         };
         let names = self.names_in(e.above);
         (1..=MAX_FREE_NAMES).filter_map(move |n| {
-            let this = saved_name(&name, verdict, n);
+            let this = saved_name(&name, n);
             let shown = host_shown(Path::new(&this));
             let told = match n {
                 1 => shown,
                 _ => {
-                    let first = host_shown(Path::new(&saved_name(&name, verdict, 1)));
+                    let first = host_shown(Path::new(&saved_name(&name, 1)));
                     format!("{shown} ({first} is taken)")
                 }
             };
@@ -885,23 +863,6 @@ impl<'a> Export<'a> {
         names
     }
 
-    /// The name of the file @e, all of it written to @part, once it has the one for
-    /// @verdict. If that cannot be given it keeps the one it has.
-    fn unverified(&self, e: &Planned, to: &Spot, part: Place, verdict: Verdict) -> String {
-        if verdict == Verdict::Damaged {
-            return part.told;
-        }
-        for place in self.places(e, to, verdict) {
-            let dir = to.dir.as_fd();
-            match self.target.rename(dir, &part.spot.name, &place.spot.name) {
-                Ok(()) => return place.told,
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(_) => break,
-            }
-        }
-        part.told
-    }
-
     /// A new file for the parts of @e beside @to, under a name no entry of the
     /// image has. An error if @to is taken, before all of @e is read for nothing.
     fn part_file(&self, e: &Planned, to: &Spot) -> Done<'a, Part> {
@@ -910,7 +871,7 @@ impl<'a> Export<'a> {
             free(self.target, to).map_err(|e| self.refused(to, e))?;
         }
         let part = |(place, out), tagged| Part { place, out, tagged };
-        match self.first_free(self.places(e, to, Verdict::Damaged)) {
+        match self.first_free(self.places(e, to)) {
             Ok(made) => Ok(part(made, true)),
             Err(e) if !refuses_name(&e) && e.kind() != io::ErrorKind::AlreadyExists => {
                 Err(Failed::Host(e))
@@ -982,9 +943,7 @@ fn beside(names: &HashSet<String>, to: &Spot, name: String) -> Option<Spot> {
 
 /// Nothing of a file is exported; @say adds to why.
 fn bad<'a>(lost: &Lost, say: impl FnOnce(String) -> String) -> Failed<'a> {
-    // only what has a verdict comes here
-    let verdict = lost.verdict().unwrap_or(Verdict::Damaged);
-    Failed::Bad(verdict, false, say(lost.skipped()))
+    Failed::Bad(false, say(lost.skipped()))
 }
 
 /// How many names are tried for a part of a file, and for the list of what was
@@ -1104,7 +1063,7 @@ mod tests {
         assert!(said.contains("\nbcm: not read: /bad: unreadable: reading a directory: EIO\n"));
         assert!(said.contains(
             "\n  1 damaged file skipped\n  \
-             2 folders that may hold more files than were found\n  (list: bcm-skipped.txt)\n"
+             2 folders that could not be read to their end\n  (list: bcm-skipped.txt)\n"
         ));
     }
 
@@ -1121,15 +1080,15 @@ mod tests {
             .wrong_entry("h");
         let (code, said) = exported(&img, &to);
         assert_eq!(code, 6, "{said}");
-        assert_eq!(to.holds(), ["a/", "bcm-skipped.txt", "g", "z/", "z/f"]);
+        assert_eq!(to.holds(), ["a/", "bcm-skipped.txt", "g", "h", "z/", "z/f"]);
         let list = list(&to);
         assert_eq!(list.len(), 2, "{list:?}");
-        assert!(list[0].starts_with("not read: /a: its inode names another place"));
-        assert!(list[1].starts_with("not read: /h: damaged: its inode names another place"));
+        assert!(list[0].starts_with("folder not checked: /a: its inode names another place"));
+        assert!(list[1].starts_with("not checked: /h: its inode names another place"));
     }
 
     #[test]
-    fn what_is_below_a_wrong_entry_is_not_verified_also_from_there() {
+    fn what_is_below_a_wrong_entry_cannot_be_checked_also_from_there() {
         let img = TestTree::new()
             .dir("d")
             .file("d/f.x", b"1")
@@ -1137,18 +1096,13 @@ mod tests {
         let to = Scratch::new("below-wrong");
         let (code, said) = exported(&img, &to);
         assert_eq!(code, 6, "{said}");
-        assert_eq!(to.holds(), ["bcm-skipped.txt", "d/"]);
-
-        let to = Scratch::new("below-wrong-rescue");
-        let (code, said) = rescued(&img, &to);
-        assert_eq!(code, 6, "{said}");
-        assert_eq!(to.holds(), ["bcm-skipped.txt", "d/", "d/f.unverified.x"]);
+        assert_eq!(to.holds(), ["bcm-skipped.txt", "d/", "d/f.x"]);
 
         let to = Scratch::new("from-wrong");
         let (code, said) =
             ended(|report| export(&img, &System, &[b"d".to_vec()], &to.0, WHOLE, report));
         assert_eq!(code, 6, "{said}");
-        assert_eq!(to.holds(), ["bcm-skipped.txt"]);
+        assert_eq!(to.holds(), ["bcm-skipped.txt", "f.x"]);
     }
 
     #[test]
@@ -1421,7 +1375,7 @@ mod tests {
     }
 
     #[test]
-    fn r1_r2_nothing_below_a_directory_with_doubtful_names_is_trusted() {
+    fn what_is_below_a_directory_with_doubtful_names_is_copied_and_listed() {
         let img = TestTree::new()
             .file("a", b"1")
             .dir("d")
@@ -1436,24 +1390,28 @@ mod tests {
         assert_eq!(code, 6);
         assert_eq!(
             to.holds(),
-            ["a", "bcm-skipped.txt", "d/", "d/e/", "f/", "f/g"]
+            [
+                "a",
+                "bcm-skipped.txt",
+                "d/",
+                "d/b",
+                "d/e/",
+                "d/e/c",
+                "f/",
+                "f/g"
+            ]
         );
-        assert_eq!(said.matches("bcm: not read: ").count(), 1, "{said}");
         for file in ["/d/b", "/d/e/c"] {
-            let line = format!(
-                "bcm: not verified: {file}: the index that leads to it is damaged (names)\n"
-            );
-            assert!(said.contains(&line), "{said}");
+            let line =
+                format!("not checked: {file}: the index that leads to it is damaged (names)");
+            assert!(list(&to).contains(&line), "{file}");
         }
-        assert!(said.contains(
-            "\n  2 files copied\n  2 files skipped that cannot be verified: they are \
-             probably fine, but the index that leads to them is damaged\n  \
-             1 folder that may hold more files than were found\n  (list: bcm-skipped.txt)\n"
-        ));
-        let to = Scratch::new("names-rescue");
-        rescued(&img, &to);
-        assert_eq!(to.read("d/b.unverified"), b"2");
-        assert!(to.read("d/e/c.unverified") == data(3 * PIECE));
+        assert_eq!(
+            said,
+            "bcm: Export finished with errors.\n  4 files copied\n  (list: bcm-skipped.txt)\n\
+             Part of the disk's index is damaged. 2 files were copied that could not be checked, \
+             and files may be missing.\n"
+        );
 
         for (img, at) in [
             (&img, "d/e"),
@@ -1466,7 +1424,7 @@ mod tests {
             let to = Scratch::new("names-above");
             let (code, said) = ended(|report| export(img, &System, &path, &to.0, WHOLE, report));
             assert_eq!(code, 6, "{said}");
-            assert_eq!(to.holds(), ["bcm-skipped.txt"]);
+            assert_eq!(to.holds().len(), 2, "{said}");
         }
     }
 
@@ -1488,12 +1446,11 @@ mod tests {
         let (code, said) = exported(&img, &to);
         assert_eq!(code, 6, "{said}");
         let lines = lines(&said);
-        assert!(lines[1].starts_with(
+        assert!(lines[0].starts_with(
             "not read: /a: damaged: reading file data: EIO; its extents are wrong; its directory "
         ));
-        assert_eq!(lines[2], "not read: /b: damaged: reading file data: EIO");
-        assert_eq!(lines[0], format!("not read: /d: {DOUBTFUL_NAMES}"));
-        assert_eq!(lines[3], "Export finished with errors.");
+        assert_eq!(lines[1], "not read: /b: damaged: reading file data: EIO");
+        assert_eq!(lines[2], "Export finished with errors.");
         assert_eq!(to.holds(), ["bcm-skipped.txt", "d/", "e/", "e/f", "g"]);
     }
 
@@ -1525,7 +1482,7 @@ mod tests {
     }
 
     #[test]
-    fn what_its_directory_calls_something_else_is_not_exported_as_good() {
+    fn what_its_directory_calls_something_else_is_exported_and_listed() {
         let img = TestTree::new()
             .dir("d")
             .listed_as("d", Kind::File)
@@ -1538,16 +1495,19 @@ mod tests {
         let to = Scratch::new("other-kind");
         let (code, said) = exported(&img, &to);
         assert_eq!(code, 6, "{said}");
-        assert_eq!(to.holds(), ["bcm-skipped.txt", "d/", "good"]);
-        for name in ["d", "f", "l"] {
-            let line = format!("not read: /{name}: ");
+        assert_eq!(
+            to.holds(),
+            ["bcm-skipped.txt", "d/", "d/f", "f", "good", "l -> to"]
+        );
+        for (what, name) in [("folder not", "d"), ("not", "f"), ("not", "l")] {
+            let line = format!("{what} checked: /{name}: ");
             let named = |l: &String| l.starts_with(&line) && l.contains("disagree on what it is");
             assert!(list(&to).iter().any(named), "{said}");
         }
     }
 
     #[test]
-    fn a_folder_whose_inode_cannot_be_verified_is_made_and_named() {
+    fn a_folder_whose_inode_cannot_be_checked_is_made_and_listed() {
         let to = Scratch::new("folder-inode");
         let img = TestTree::new()
             .dir("d")
@@ -1562,18 +1522,13 @@ mod tests {
         assert_eq!(attributes(&to, "d"), (0o750, 1));
         assert_eq!(
             list(&to),
-            [format!(
-                "not verified: /d: the index that leads to it is damaged (inodes); {MAY_BE_WRONG}"
-            )]
+            ["folder not checked: /d: the index that leads to it is damaged (inodes)"]
         );
-        assert!(
-            said.contains(
-                "\n  2 files copied\n  \
-             1 folder whose mode and time cannot be verified\n  (list: bcm-skipped.txt)\n"
-            ),
-            "{said}"
+        assert_eq!(
+            said,
+            "bcm: Export finished with errors.\n  2 files copied\n  (list: bcm-skipped.txt)\n\
+             Part of the disk's index is damaged.\n"
         );
-        assert!(!said.contains("--rescue"), "{said}");
     }
 
     #[test]
@@ -1592,10 +1547,9 @@ mod tests {
             .wrong_entry("e/f");
         let (code, said) = exported(&img, &to);
         assert_eq!(code, 6, "{said}");
-        let line = format!("; {MAY_BE_WRONG}");
         for path in ["d", "e", "e/f"] {
-            let start = format!("not verified: /{path}: ");
-            let named = |l: &&String| l.starts_with(&start) && l.ends_with(&line);
+            let start = format!("folder not checked: /{path}: ");
+            let named = |l: &&String| l.starts_with(&start);
             assert_eq!(list(&to).iter().filter(named).count(), 1, "{path}: {said}");
         }
     }
@@ -1624,9 +1578,9 @@ mod tests {
         );
         assert!(to.read("b") == large);
         // what is not copied is not one of them
-        let img = img.unverified("a").file_cut("e", b"5", 0).unchecked("e");
+        let img = img.file_cut("e", b"5", 0).unchecked("e");
         let (_, said) = exported(&img, &Scratch::new("unchecked-bad"));
-        assert!(said.contains("\n  1 file has no checksum, "), "{said}");
+        assert!(said.contains("\n  2 files have no checksums, "), "{said}");
     }
 
     #[test]
@@ -1651,37 +1605,7 @@ mod tests {
     }
 
     #[test]
-    fn r7_a_file_that_cannot_be_verified_takes_no_name() {
-        let to = Scratch::new("unverified-names");
-        std::fs::create_dir(&to.0).unwrap();
-        std::fs::write(to.0.join("a.unverified.x"), b"mine").unwrap();
-        let img = TestTree::new()
-            .file("a.x", b"1")
-            .unverified("a.x")
-            .file("b.x", &data(3 * PIECE))
-            .unverified("b.x")
-            .file("B.Unverified.X", b"the image's own");
-        let (code, said) = rescued(&img, &to);
-        assert_eq!(code, 6, "{said}");
-        assert_eq!(
-            to.holds(),
-            [
-                "B.Unverified.X",
-                "a.unverified-2.x",
-                "a.unverified.x",
-                "b.unverified-2.x",
-                "bcm-skipped.txt"
-            ]
-        );
-        assert_eq!(to.read("a.unverified.x"), b"mine");
-        assert_eq!(to.read("a.unverified-2.x"), b"1");
-        assert!(said.contains(
-            "what was read is in a.unverified-2.x (a.unverified.x is taken), and it is probably"
-        ));
-    }
-
-    #[test]
-    fn a_file_that_cannot_be_verified_is_told_from_a_damaged_one() {
+    fn a_file_that_nobody_can_check_is_copied_and_told_from_a_damaged_one() {
         let img = TestTree::new()
             .file("a", b"1")
             .unverified("a")
@@ -1689,39 +1613,30 @@ mod tests {
             .unverified("b")
             .file("c", &data(3 * PIECE))
             .unverified("c");
-        let to = Scratch::new("unverified");
+        const INDEX: &str = "the index that leads to it is damaged (inodes)";
+        const SAID: &str = "\nPart of the disk's index is damaged. 2 files were copied that could \
+                            not be checked.";
+        let to = Scratch::new("unchecked-index");
         let (code, said) = exported(&img, &to);
         assert_eq!(code, 6, "{said}");
-        assert_eq!(to.holds(), ["bcm-skipped.txt"]);
-        const INDEX: &str = "the index that leads to it is damaged (inodes)";
+        assert_eq!(to.holds(), ["a", "bcm-skipped.txt", "c"]);
+        assert!(to.read("c") == data(3 * PIECE));
         assert_eq!(
             list(&to),
             [
                 "not read: /b: damaged: reading file data: EIO".into(),
-                format!("not verified: /a: {INDEX}"),
-                format!("not verified: /c: {INDEX}"),
+                format!("not checked: /a: {INDEX}"),
+                format!("not checked: /c: {INDEX}"),
             ]
         );
-        assert!(said.contains(
-            "\n  1 damaged file skipped\n  2 files skipped that cannot be verified: they are "
-        ));
+        assert_eq!(said.matches(SAID).count(), 1, "{said}");
+        assert!(!said.contains("not checked: "), "{said}");
 
-        let to = Scratch::new("unverified-rescue");
-        let (_, said) = rescued(&img, &to);
-        assert_eq!(
-            to.holds(),
-            [
-                "a.unverified",
-                "b.incomplete",
-                "bcm-skipped.txt",
-                "c.unverified"
-            ]
-        );
-        assert!(to.read("c.unverified") == data(3 * PIECE));
-        assert!(said.contains(&format!(
-            "bcm: not verified: /c: {INDEX}; what was read is in c.unverified, and it is probably \
-             fine\n"
-        )));
+        let to = Scratch::new("unchecked-index-rescue");
+        let (code, said) = rescued(&img, &to);
+        assert_eq!(code, 6, "{said}");
+        assert_eq!(to.holds(), ["a", "b.incomplete", "bcm-skipped.txt", "c"]);
+        assert_eq!(said.matches(SAID).count(), 1, "{said}");
         assert!(said.contains(&format!(
             "EIO; {INDEX}; up to {} of its {} bytes are missing, nobody can say where; ",
             2 * PIECE,
@@ -1779,22 +1694,9 @@ mod tests {
             let mut new = to.holds();
             new.retain(|p| !held.contains(p));
             let want: &[&str] = match before {
-                0 => &[
-                    "bcm-skipped.txt",
-                    "d/",
-                    "d/bad.incomplete",
-                    "d/maybe.unverified.x",
-                ],
-                1 => &[
-                    "bcm-skipped-2.txt",
-                    "d/bad.incomplete",
-                    "d/maybe.unverified.x",
-                ],
-                _ => &[
-                    "bcm-skipped-3.txt",
-                    "d/bad.incomplete-2",
-                    "d/maybe.unverified-2.x",
-                ],
+                0 => &["bcm-skipped.txt", "d/", "d/bad.incomplete"],
+                1 => &["bcm-skipped-2.txt", "d/bad.incomplete"],
+                _ => &["bcm-skipped-3.txt", "d/bad.incomplete-2"],
             };
             assert_eq!(new, want);
             assert_eq!(
@@ -1808,10 +1710,10 @@ mod tests {
             assert!(to.read("d/bad.incomplete") == want);
             assert!(said.contains(
                 "\n  1 damaged file saved as NAME.incomplete, as far as it can be read\n  \
-                 2 damaged files skipped\n  1 file saved with .unverified in its name: "
+                 2 damaged files skipped\n"
             ));
             assert!(
-                said.contains("\n  4 good files left out: --rescue --all copies them too\n"),
+                said.contains("\n  5 good files left out: --rescue --all copies them too\n"),
                 "{said}"
             );
             assert_eq!(to.holds().contains(&"l -> a".to_owned()), before > 0);
@@ -2071,13 +1973,9 @@ mod tests {
             .file_of("f", 1 << 60)
             .unverified("f");
         for (max_output, saved, past) in [
-            (
-                2 * size + 5,
-                &["c.incomplete", "d.incomplete", "e.unverified"][..],
-                &["f"][..],
-            ),
-            (size + 5, &["c.incomplete", "e.unverified"], &["d", "f"]),
-            (size - 1, &["e.unverified"], &["c", "d", "f"]),
+            (2 * size + 5, &["c.incomplete", "d.incomplete"][..], &[][..]),
+            (size + 5, &["c.incomplete"], &["d"]),
+            (size - 1, &[], &["c", "d"]),
         ] {
             let how = How {
                 max_output,
@@ -2097,7 +1995,7 @@ mod tests {
                 .collect();
             let large: Vec<_> = large.iter().map(|l| &l[12..13]).collect();
             assert_eq!(large, past, "{said}");
-            assert!(said.contains("\n  2 good files left out: "), "{said}");
+            assert!(said.contains("\n  4 good files left out: "), "{said}");
         }
         assert!(img.reads() < 200, "{}", img.reads());
     }
@@ -2191,8 +2089,8 @@ mod tests {
         let saved = [
             (short(".jpg.incomplete", 240), &part[..]),
             (short(".jpg.incomplete-2", 238), &part[..]),
-            (short(".unverified.jpg", 240), &large[..]),
-            (short(".unverified-2.jpg", 238), b"small"),
+            (name("3.jpg")[1..].to_owned(), &large[..]),
+            (name("4.jpg")[1..].to_owned(), b"small"),
             (name("5.jpg")[1..].to_owned(), &large[..]),
         ];
         assert_eq!(to.holds().len(), saved.len() + 1, "{said}");
@@ -2201,7 +2099,7 @@ mod tests {
         }
         // the list has the name it had, and the one it has now
         let list = list(&to);
-        for (line, (n, (now, _))) in list.iter().zip([1, 2, 3, 4].iter().zip(&saved)) {
+        for (line, (n, (now, _))) in list.iter().zip([1, 2].iter().zip(&saved)) {
             assert!(line.contains(&format!(": /{}{n}.jpg: ", &x[1..])), "{line}");
             assert!(line.contains(&format!(" is in {now}")), "{line}");
         }
@@ -2583,15 +2481,11 @@ mod tests {
         assert!(said.starts_with(last), "{said}");
         assert!(!to.0.exists());
 
-        // not a folder, or nobody can tell
-        for (index, want) in [("extents", 2), ("inodes", 6), (crate::doubt::ALL, 6)] {
-            let img = TestTree::new().file("f", b"1").unverified_by("f", index);
-            let (code, said) =
-                ended(|report| export(&img, &System, &[b"f".to_vec()], &to.0, WHOLE, report));
-            assert_eq!(code, want, "{index}: {said}");
-            assert!(said.contains("/f: not a directory"), "{said}");
-            assert_eq!(said.contains("nothing was copied: "), want == 6, "{said}");
-        }
+        // not a folder, whatever the image
+        let img = TestTree::new().file("f", b"1").unverified("f");
+        let (code, said) =
+            ended(|report| export(&img, &System, &[b"f".to_vec()], &to.0, WHOLE, report));
+        assert_eq!((code, &*said), (2, "bcm: /f: not a directory\n"));
 
         // on a sound image it is only a wrong path
         let img = TestTree::new();
@@ -2695,7 +2589,7 @@ mod tests {
     }
 
     #[test]
-    fn r1_r2_a_link_that_is_not_known_to_be_good_is_not_written_as_one() {
+    fn r1_r2_a_link_that_is_known_to_be_damaged_is_not_written() {
         let img = TestTree::new()
             .damaged()
             .symlink("a", b"good")
@@ -2707,20 +2601,19 @@ mod tests {
         let to = Scratch::new("bad-links");
         let (code, said) = exported(&img, &to);
         assert_eq!(code, 6, "{said}");
-        assert_eq!(to.holds(), ["a -> good", "bcm-skipped.txt"]);
-        assert!(said.contains("\n  1 link copied\n  2 damaged files skipped\n  1 file skipped "));
+        let held = ["a -> good", "bcm-skipped.txt", "d.x -> maybe"];
+        assert_eq!(to.holds(), held);
+        assert!(said.contains("\n  2 links copied\n  2 damaged files skipped\n"));
+        assert!(said.contains(" 1 file was copied that could not be checked."));
 
         let to = Scratch::new("bad-links-rescue");
         let (code, said) = rescued(&img, &to);
         assert_eq!(code, 6, "{said}");
-        assert_eq!(
-            to.holds(),
-            ["a -> good", "bcm-skipped.txt", "d.unverified.x -> maybe"]
-        );
+        assert_eq!(to.holds(), held);
     }
 
     #[test]
-    fn r1_a_link_with_a_lost_target_or_a_wrong_entry_is_never_written() {
+    fn r1_a_link_with_a_lost_target_is_never_written() {
         let img = TestTree::new()
             .damaged()
             .symlink("counted", b"to")
@@ -2743,7 +2636,12 @@ mod tests {
             assert_eq!(code, 6, "{said}");
             assert_eq!(
                 to.holds(),
-                ["bcm-skipped.txt", "ended -> to", "good -> to"],
+                [
+                    "bcm-skipped.txt",
+                    "ended -> to",
+                    "good -> to",
+                    "wrong -> to"
+                ],
                 "{said}"
             );
             let list = list(&to);
@@ -2752,12 +2650,12 @@ mod tests {
                 list[0],
                 "not read: /counted: damaged: its extents are wrong"
             );
-            assert!(list[5].starts_with("not read: /wrong: damaged: its inode names another"));
+            assert!(list[5].starts_with("not checked: /wrong: its inode names another"));
         }
     }
 
     #[test]
-    fn r2_what_is_in_a_folder_with_a_wrong_entry_is_saved_as_not_verified() {
+    fn r2_what_is_in_a_folder_with_a_wrong_entry_is_copied_and_the_folder_stays_closed() {
         let img = TestTree::new()
             .dir("d")
             .perm("d", 0o777)
@@ -2771,34 +2669,27 @@ mod tests {
         let to = Scratch::new("wrong-folder");
         let (code, said) = exported(&img, &to);
         assert_eq!(code, 6, "{said}");
-        assert_eq!(to.holds(), ["bcm-skipped.txt", "d/", "d/sub/", "good/"]);
+        assert_eq!(
+            to.holds(),
+            [
+                "bcm-skipped.txt",
+                "d/",
+                "d/l -> to",
+                "d/large",
+                "d/sub/",
+                "d/sub/l -> to",
+                "good/"
+            ]
+        );
+        assert!(said.contains(" 3 files were copied that could not be checked."));
         assert_eq!(attributes(&to, "good"), (0o777, 1));
         let (mode, time) = attributes(&to, "d");
         assert_eq!(mode, 0o700, "its inode may be another folder's");
         assert_ne!(time, 1);
-
-        let saved = [
-            "bcm-skipped.txt",
-            "d/",
-            "d/l.unverified -> to",
-            "d/large.unverified",
-            "d/sub/",
-            "d/sub/l.unverified -> to",
-        ];
-        for all in [true, false] {
-            let to = Scratch::new("wrong-folder-rescue");
-            let how = How { all, ..RESCUE };
-            let (code, said) = ended(|report| export(&img, &System, &[], &to.0, how, report));
-            assert_eq!(code, 6, "{said}");
-            let mut held = to.holds();
-            held.retain(|p| p != "good/");
-            assert_eq!(held, saved, "{said}");
-            assert_eq!(attributes(&to, "d").0, 0o700);
-        }
     }
 
     #[test]
-    fn r2_a_large_file_that_is_cut_off_or_has_a_wrong_entry_leaves_no_part() {
+    fn r2_a_large_file_that_is_cut_off_leaves_no_part() {
         let large = data(3 * PIECE);
         let img = TestTree::new()
             .file("cut-off", &large)
@@ -2810,7 +2701,7 @@ mod tests {
         let to = Scratch::new("large-doubt");
         let (code, said) = exported(&img, &to);
         assert_eq!(code, 6, "{said}");
-        assert_eq!(to.holds(), ["bcm-skipped.txt"]);
+        assert_eq!(to.holds(), ["bcm-skipped.txt", "wrong"]);
         assert_eq!(list(&to).len(), 3, "{said}");
 
         let to = Scratch::new("large-doubt-rescue");
@@ -2818,9 +2709,9 @@ mod tests {
         assert_eq!(code, 6, "{said}");
         assert_eq!(
             to.holds(),
-            ["bcm-skipped.txt", "cut-off.incomplete", "wrong.incomplete"]
+            ["bcm-skipped.txt", "cut-off.incomplete", "wrong"]
         );
-        assert!(to.read("wrong.incomplete") == large);
+        assert!(to.read("wrong") == large);
     }
 
     #[test]

@@ -30,12 +30,10 @@ pub struct Ending {
     pub damaged: u64,
     /// Those of them of which a part was kept.
     pub parts: u64,
-    /// Files that nobody can tell to be good, as the index is damaged.
-    pub unverified: u64,
-    /// Those of them that were kept.
-    pub unverified_parts: u64,
-    /// Directories made whose inodes nobody can tell to be good.
-    pub unverified_folders: u64,
+    /// Files and links copied that nobody can check, as the index is damaged.
+    pub unchecked: u64,
+    /// What there is to say of the damage of the image, a line each.
+    pub damage: Vec<String>,
     /// Directories that could not be read to their end.
     pub folders: u64,
     /// What the target did not take, or not as it should.
@@ -68,8 +66,7 @@ type Kind = (u64, &'static str, &'static str);
 
 impl Ending {
     fn any_lost(&self) -> bool {
-        let read = self.damaged + self.unverified + self.unverified_folders + self.folders;
-        read + self.unwritten + self.too_large + self.names != 0
+        self.damaged + self.folders + self.unwritten + self.too_large + self.names != 0
     }
 
     /// How old the state is, if the first line does not say it.
@@ -94,12 +91,14 @@ impl Ending {
             (None, State::Damaged) if self.older => {
                 format!("Export finished, but {OLDER}: {CAN_BE_MISSING}.")
             }
-            (None, State::Damaged) => "Export finished, but the image is damaged.".into(),
             (None, State::DiskMissing(given, disks)) => format!(
                 "Export finished, but a disk of this file system is missing ({given} of {disks} \
                  given)."
             ),
-            (None, _) if self.any_lost() => "Export finished with errors.".into(),
+            (None, State::Damaged) => "Export finished with errors.".into(),
+            (None, _) if self.any_lost() || !self.damage.is_empty() => {
+                "Export finished with errors.".into()
+            }
             (None, _) if self.good.absent != 0 => {
                 "Export finished. No damaged files, but some good ones are not here yet.".into()
             }
@@ -120,7 +119,7 @@ impl Ending {
                 &format!("\n  a disk of this file system is missing ({given} of {disks} given)");
         }
         text += &self.how_old(early, state);
-        let whole = !early && state == State::Healthy && !self.any_lost();
+        let whole = !early && state == State::Healthy && !self.any_lost() && self.damage.is_empty();
         if !whole && (self.good.copied != 0 || (self.older && !early)) {
             text += &format!("\n  {copied}");
         }
@@ -192,7 +191,10 @@ impl Ending {
             text += &format!("\n{} Then export again into an empty folder.", give_all());
             return text;
         }
-        let skipped = self.damaged - self.parts + self.unverified - self.unverified_parts;
+        for line in &self.damage {
+            text += &format!("\n{line}");
+        }
+        let skipped = self.damaged - self.parts;
         if skipped != 0 && !self.rescue {
             let files = if skipped == 1 { "file" } else { "files" };
             text += &format!(
@@ -231,16 +233,14 @@ impl Ending {
                 "files saved as NAME.incomplete, as far as they can be read",
             ),
             (
-                self.unverified_parts,
-                "file saved with .unverified in its name: it is probably fine, but cannot be \
-                 verified",
-                "files saved with .unverified in their names: they are probably fine, but cannot \
-                 be verified",
+                self.damaged - self.parts,
+                "file skipped that cannot be read",
+                "files skipped that cannot be read",
             ),
             (
-                self.damaged - self.parts + self.unverified - self.unverified_parts,
-                "file skipped that cannot be read, or not be verified",
-                "files skipped that cannot be read, or not be verified",
+                self.unchecked,
+                "file copied that could not be checked",
+                "files copied that could not be checked",
             ),
         ]
     }
@@ -257,34 +257,15 @@ impl Ending {
                 "damaged file skipped",
                 "damaged files skipped",
             ),
-            (
-                self.unverified_parts,
-                "file saved with .unverified in its name: it is probably fine, but the index that \
-                 leads to it is damaged",
-                "files saved with .unverified in their names: they are probably fine, but the \
-                 index that leads to them is damaged",
-            ),
-            (
-                self.unverified - self.unverified_parts,
-                "file skipped that cannot be verified: it is probably fine, but the index that \
-                 leads to it is damaged",
-                "files skipped that cannot be verified: they are probably fine, but the index \
-                 that leads to them is damaged",
-            ),
         ]
     }
 
-    fn other_kinds(&self) -> [Kind; 4] {
+    fn other_kinds(&self) -> [Kind; 3] {
         [
             (
                 self.folders,
-                "folder that may hold more files than were found",
-                "folders that may hold more files than were found",
-            ),
-            (
-                self.unverified_folders,
-                "folder whose mode and time cannot be verified",
-                "folders whose mode and time cannot be verified",
+                "folder that could not be read to its end",
+                "folders that could not be read to their end",
             ),
             (
                 self.unwritten,
@@ -326,7 +307,7 @@ mod tests {
         };
         assert_eq!(
             end.text(State::Damaged, ""),
-            "Export finished, but the image is damaged.\n  \
+            "Export finished with errors.\n  \
              1195 files copied\n  \
              5 damaged files skipped\n  \
              (list: bcm-skipped.txt)\n\
@@ -358,7 +339,7 @@ mod tests {
         };
         assert_eq!(
             end.text(State::Damaged, ""),
-            "Export finished, but the image is damaged.\n  \
+            "Export finished with errors.\n  \
              5 damaged files saved as NAME.incomplete, as far as they can be read\n  \
              2 damaged files skipped\n  \
              (list: bcm-skipped.txt)"
@@ -366,38 +347,30 @@ mod tests {
     }
 
     #[test]
-    fn files_that_cannot_be_verified_are_counted_apart() {
-        let mut end = Ending {
+    fn files_that_nobody_can_check_are_copied_and_said_once() {
+        let end = Ending {
             good: copied(1195),
             damaged: 3,
-            unverified: 30000,
+            unchecked: 312,
+            damage: vec!["Part of the disk's index is damaged.".into()],
             list: listed(),
             ..Ending::default()
         };
-        assert_eq!(
-            end.text(State::Damaged, ""),
-            "Export finished, but the image is damaged.\n  \
-             1195 files copied\n  \
-             3 damaged files skipped\n  \
-             30000 files skipped that cannot be verified: they are probably fine, but the index \
-             that leads to them is damaged\n  \
-             (list: bcm-skipped.txt)\n\
-             To save what can be read of the skipped files, run it again with --rescue."
-        );
-        (
-            end.damaged,
-            end.unverified,
-            end.unverified_parts,
-            end.rescue,
-        ) = (0, 1, 1, true);
-        assert_eq!(
-            end.text(State::Damaged, ""),
-            "Export finished, but the image is damaged.\n  \
-             1195 files copied\n  \
-             1 file saved with .unverified in its name: it is probably fine, but the index that \
-             leads to it is damaged\n  \
-             (list: bcm-skipped.txt)"
-        );
+        for state in [State::Damaged, State::Healthy] {
+            assert_eq!(
+                end.text(state, ""),
+                "Export finished with errors.\n  \
+                 1195 files copied\n  \
+                 3 damaged files skipped\n  \
+                 (list: bcm-skipped.txt)\n\
+                 Part of the disk's index is damaged.\n\
+                 To save what can be read of the skipped files, run it again with --rescue."
+            );
+        }
+        let only = Ending { damaged: 0, ..end };
+        let said = only.text(State::Healthy, "");
+        assert!(said.starts_with("Export finished with errors."), "{said}");
+        assert!(!said.contains("--rescue"), "{said}");
     }
 
     #[test]
@@ -414,7 +387,7 @@ mod tests {
         };
         assert_eq!(
             end.text(State::Damaged, ""),
-            "Export finished, but the image is damaged.\n  \
+            "Export finished with errors.\n  \
              5 damaged files saved as NAME.incomplete, as far as they can be read\n  \
              1195 good files left out: --rescue --all copies them too"
         );
@@ -441,7 +414,7 @@ mod tests {
         };
         assert_eq!(
             end.text(State::Damaged, ""),
-            "Export finished, but the image is damaged.\n  2 files copied"
+            "Export finished with errors.\n  2 files copied"
         );
     }
 
@@ -543,7 +516,7 @@ mod tests {
         };
         assert_eq!(
             end.text(State::Damaged, ""),
-            "Export finished, but the image is damaged.\n  \
+            "Export finished with errors.\n  \
              3 files copied\n  \
              1 file left out because of the output limit\n  \
              (list: bcm-skipped.txt)\n\
@@ -569,7 +542,7 @@ mod tests {
         let mut end = Ending {
             good: copied(3),
             damaged: 2,
-            unverified: 1,
+            unchecked: 1,
             list: listed(),
             ..Ending::default()
         };
@@ -584,19 +557,19 @@ mod tests {
             end.text(state, ""),
             format!(
                 "{first}\n  3 files copied\n  \
-                 3 files skipped that cannot be read, or not be verified\n  \
+                 2 files skipped that cannot be read\n  \
+                 1 file copied that could not be checked\n  \
                  (list: bcm-skipped.txt)\n{give}"
             )
         );
-        (end.parts, end.unverified_parts, end.rescue) = (1, 1, true);
+        (end.parts, end.rescue) = (1, true);
         assert_eq!(
             end.text(state, ""),
             format!(
                 "{first}\n  3 files copied\n  \
                  1 file saved as NAME.incomplete, as far as it can be read\n  \
-                 1 file saved with .unverified in its name: it is probably fine, but cannot be \
-                 verified\n  \
-                 1 file skipped that cannot be read, or not be verified\n  \
+                 1 file skipped that cannot be read\n  \
+                 1 file copied that could not be checked\n  \
                  (list: bcm-skipped.txt)\n{give}"
             )
         );
@@ -635,7 +608,7 @@ mod tests {
             end.text(State::Healthy, "out/c: no space"),
             "Export stopped at /c: out/c: no space. What comes after it was not copied; links come last.\n  \
              3 files copied\n  \
-             1 folder that may hold more files than were found\n  \
+             1 folder that could not be read to its end\n  \
              2 problems with writing to the target\n  \
              (the list of them could not be written: full)"
         );

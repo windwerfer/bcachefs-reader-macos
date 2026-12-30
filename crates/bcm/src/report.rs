@@ -2,8 +2,7 @@
 //! What a command could not give: each entry named on stderr as it is met,
 //! all of them counted at the end, and which error the command ends with.
 
-use crate::damage::{Damage, State};
-use crate::doubt::Verdict;
+use crate::damage::{Damage, State, index_damaged};
 use crate::ending::{Ending, Good};
 use crate::left::LastUse;
 use bcm_core::error::{Class, Error, Result};
@@ -41,11 +40,11 @@ pub struct Report<'a> {
     /// Those of them that are directories, and files of which a part was kept.
     folders: u64,
     parts: u64,
-    /// Files that nobody can tell to be good, and those of them that were kept.
-    unverified: u64,
-    unverified_parts: u64,
-    /// Directories of which only that is so.
-    unverified_folders: u64,
+    /// Files and links that are given, though nobody can check them.
+    unchecked: u64,
+    /// Directories of which that is so, and whether names in one can be missing.
+    unchecked_folders: u64,
+    names_missing: bool,
     unwritten: u64,
     /// Entries left out for their names.
     names: u64,
@@ -59,8 +58,8 @@ pub struct Report<'a> {
     ending: Option<Ending>,
 }
 
-/// What is named, in groups: first what was lost, then the files that cannot be
-/// verified, those past the output limit, and what is not supported, which is no
+/// What is named, in groups: first what was lost, then the files that nobody
+/// can check, those past the output limit, and what is not supported, which is no
 /// error. The first ones get
 /// their room in MAX_KEPT from the later ones.
 #[derive(Default)]
@@ -127,10 +126,9 @@ impl Kept {
         self.groups.iter().flat_map(|g| &g.entries)
     }
 
-    /// The list, a line each, after @stopped, if the export did not come to
-    /// its end.
-    fn text(&self, stopped: Option<&str>) -> String {
-        let mut text = stopped.map_or(String::new(), |s| format!("{s}\n"));
+    /// The list, a line each, after what is to be said @first.
+    fn text(&self, first: Option<&str>) -> String {
+        let mut text = first.map_or(String::new(), |s| format!("{s}\n"));
         for e in self.entries() {
             text += &format!("{}: {}: {}\n", e.what, e.path, e.why);
         }
@@ -138,7 +136,7 @@ impl Kept {
         let more = lost + unverified + large + unsupported;
         if more != 0 {
             text += &format!(
-                "... and {more} more ({lost} not read or not written, {unverified} not verified, \
+                "... and {more} more ({lost} not read or not written, {unverified} not checked, \
                  {large} too large, {unsupported} not supported): this list ends at {MAX_KEPT} bytes\n"
             );
         }
@@ -169,9 +167,9 @@ impl<'a> Report<'a> {
             unread: 0,
             folders: 0,
             parts: 0,
-            unverified: 0,
-            unverified_parts: 0,
-            unverified_folders: 0,
+            unchecked: 0,
+            unchecked_folders: 0,
+            names_missing: false,
             unwritten: 0,
             names: 0,
             too_large: 0,
@@ -199,7 +197,11 @@ impl<'a> Report<'a> {
             self.say(format_args!("note: {note}"));
         }
         match damage {
-            Some(damage) => self.say(damage),
+            Some(damage) => {
+                for line in damage.lines(None, false) {
+                    self.say(line);
+                }
+            }
             None => self.notes(notes),
         }
     }
@@ -210,34 +212,30 @@ impl<'a> Report<'a> {
         self.name("not read", self.unread, path, why, LOST);
     }
 
-    /// The file @path of the image is not known to be good, and what could be read
-    /// of it was @kept or not.
-    pub fn bad_file(&mut self, path: &str, verdict: Verdict, kept: bool, why: impl Display) {
-        match verdict {
-            Verdict::Damaged => {
-                self.parts += u64::from(kept);
-                self.unread(path, why);
-            }
-            Verdict::Unverified => {
-                self.unverified_parts += u64::from(kept);
-                self.unverified += 1;
-                self.name("not verified", self.unverified, path, why, UNVERIFIED);
-            }
-        }
-    }
-
-    /// Not all that directory @path of the image holds may be known.
-    pub fn unread_folder(&mut self, path: &str, why: impl Display) {
-        self.folders += 1;
+    /// The file @path of the image is damaged, and what could be read of it was @kept or not.
+    pub fn damaged_file(&mut self, path: &str, kept: bool, why: impl Display) {
+        self.parts += u64::from(kept);
         self.unread(path, why);
     }
 
-    /// What directory @path of the image is cannot be verified; it is made, with
-    /// what is in it.
-    pub fn unverified_folder(&mut self, path: &str, why: impl Display) {
-        self.unverified_folders += 1;
-        let nth = self.unverified_folders;
-        self.name("not verified", nth, path, why, UNVERIFIED);
+    /// The file or link @path of the image is given, though nobody can check it: the end says
+    /// how many there are, and only the list of an export names them.
+    pub fn unchecked(&mut self, path: &str, why: impl Display) {
+        self.unchecked += 1;
+        self.list("not checked", path, why);
+    }
+
+    /// The same of the directory @path, of which @names may be missing.
+    pub fn unchecked_folder(&mut self, path: &str, names: bool, why: impl Display) {
+        self.unchecked_folders += 1;
+        self.names_missing |= names;
+        self.list("folder not checked", path, why);
+    }
+
+    fn list(&mut self, what: &'static str, path: &str, why: impl Display) {
+        if let Some(kept) = &mut self.kept {
+            kept.add(UNVERIFIED, Named::new(what, path, why));
+        }
     }
 
     /// @path of the image was not written to the host, or not whole.
@@ -315,6 +313,7 @@ impl<'a> Report<'a> {
         good: Good,
         rescue: bool,
         stopped: Option<String>,
+        details: Option<String>,
         write_list: impl FnOnce(&str) -> Result<String>,
     ) {
         let kept = self.kept.take().unwrap_or_default();
@@ -325,15 +324,16 @@ impl<'a> Report<'a> {
                      links come last."
                 )
             });
-            write_list(&kept.text(stop.as_deref())).map_err(|e| e.msg)
+            let details = details.map(|d| format!("Damaged parts of the index: {d}"));
+            let first: Vec<_> = stop.into_iter().chain(details).collect();
+            let first = (!first.is_empty()).then(|| first.join("\n"));
+            write_list(&kept.text(first.as_deref())).map_err(|e| e.msg)
         });
         self.ending = Some(Ending {
             good,
             unsupported: self.unsupported,
             too_large: self.too_large,
-            unverified: self.unverified,
-            unverified_parts: self.unverified_parts,
-            unverified_folders: self.unverified_folders,
+            unchecked: self.unchecked,
             damaged: self.unread - self.folders,
             parts: self.parts,
             folders: self.folders,
@@ -343,6 +343,7 @@ impl<'a> Report<'a> {
             stopped: stopped.map(shorten),
             older: false,
             last_use: None,
+            damage: Vec::new(),
             nothing: false,
             rescue,
         });
@@ -360,8 +361,8 @@ impl<'a> Report<'a> {
     /// Whether something of the image could not be read, or not be trusted.
     pub fn any_unread(&self) -> bool {
         self.unread != 0
-            || self.unverified != 0
-            || self.unverified_folders != 0
+            || self.unchecked != 0
+            || self.unchecked_folders != 0
             || self.too_large != 0
     }
 
@@ -394,16 +395,8 @@ impl<'a> Report<'a> {
     /// The end of a command that came to @done on an image with @damage, or else
     /// with @notes. All there is to say is said,
     /// but for the last, which is its error; its class is that of @done, else
-    /// of what was not written, else of what was not read, else of a name. But a name
-    /// that was not found is one not read, if the damage can be why.
+    /// of what was not written, else of what was not read, else of a name.
     pub fn end(&mut self, done: Result<()>, damage: Option<Damage>, notes: Notes) -> Result<()> {
-        let hidden = damage.as_ref().and_then(Damage::hides_names);
-        let done = done.map_err(|e| match hidden {
-            Some(why) if e.class == Class::NotFound => {
-                Error::new(Class::Read, format!("{}: {why}", e.msg))
-            }
-            _ => e,
-        });
         if done.as_ref().is_err_and(|e| e.class == Class::NotFound) {
             self.ending = None;
         }
@@ -424,15 +417,26 @@ impl<'a> Report<'a> {
         };
         let state = damage.as_ref().map_or(State::Healthy, Damage::state);
         let older = damage.as_ref().is_some_and(Damage::older);
-        let damage = damage.map(|d| d.to_string());
+        let files = (self.unchecked != 0).then(|| match (&self.ending, self.unchecked) {
+            (Some(_), 1) => "1 file was copied that could not be checked".into(),
+            (Some(_), n) => format!("{n} files were copied that could not be checked"),
+            (None, 1) => "1 file could not be checked".into(),
+            (None, n) => format!("{n} files could not be checked"),
+        });
+        let files = files.as_deref();
+        let names = self.names_missing;
+        let damage = match damage {
+            Some(damage) => damage.lines(files, names),
+            None if self.unchecked + self.unchecked_folders != 0 => {
+                vec![index_damaged(files, names)]
+            }
+            None => Vec::new(),
+        };
         let mut words = Vec::new();
         if let Some(mut ending) = self.ending.take() {
             ending.older = older;
             ending.last_use = last_use.in_short();
-            // the end of an export says itself that a disk is missing
-            if !matches!(state, State::DiskMissing(..)) {
-                words.extend(damage);
-            }
+            ending.damage = damage;
             let why = done.err().map_or(String::new(), |e| e.msg);
             words.push(ending.text(state, &why));
         } else {
@@ -444,12 +448,6 @@ impl<'a> Report<'a> {
             }
             if self.names != 0 {
                 words.push(format!("left out, in all: {}", self.names));
-            }
-            if self.unverified != 0 {
-                words.push(format!(
-                    "listed, but not verified, in all: {}. Size, mode and time may be wrong.",
-                    self.unverified
-                ));
             }
             words.extend(damage);
             words.extend(done.err().map(|e| e.msg));
@@ -499,7 +497,10 @@ mod tests {
         let said = begin(None, Left::CutOff);
         assert!(said.starts_with("bcm: note: This disk was not removed safely"));
         let said = begin(Some(Damage::of_btrees(&["snapshots"])), Left::ShutDown);
-        assert!(said.starts_with("bcm: the image is damaged"), "{said}");
+        assert!(
+            said.starts_with("bcm: Part of the disk's index is damaged"),
+            "{said}"
+        );
     }
 
     #[test]
@@ -508,27 +509,32 @@ mod tests {
         let (r, said) = end(Ok(()), true, false);
         let e = r.unwrap_err();
         assert_eq!(e.class, Class::Read);
-        assert!(e.msg.ends_with("(Damaged: btrees: snapshots)"), "{}", e.msg);
+        assert_eq!(
+            e.msg,
+            "Part of the disk's index is damaged, and files may be missing."
+        );
         assert!(said.is_empty(), "run() says the error");
 
         let missing = || Error::new(Class::NotFound, "/a: no such file or directory");
         let (r, said) = end(Err(missing()), true, false);
         let e = r.unwrap_err();
-        assert_eq!(e.class, Class::Read);
-        assert_eq!(
-            e.msg,
-            "/a: no such file or directory: the damage may be why"
-        );
-        assert!(said.starts_with("bcm: the image is damaged"));
+        assert_eq!(e, missing());
+        assert!(said.starts_with("bcm: Part of the disk's index is damaged"));
     }
 
     #[test]
-    fn a_name_not_found_is_an_error_of_the_image_only_if_that_can_be_why() {
+    fn a_name_not_found_is_just_that_whatever_the_image() {
         let missing = || Error::new(Class::NotFound, "/a: no such file or directory");
-        for damage in [None, Some(Damage::of_btrees(&["extents"]))] {
-            let mut err = Vec::new();
-            let r = Report::new(&mut err).end(Err(missing()), damage, Notes::default());
-            assert_eq!(r, Err(missing()));
+        for export in [false, true] {
+            for damage in [None, Some(Damage::of_btrees(&["dirents"]))] {
+                let mut err = Vec::new();
+                let mut report = Report::new(&mut err);
+                if export {
+                    report.nothing_copied();
+                }
+                let r = report.end(Err(missing()), damage, Notes::default());
+                assert_eq!(r, Err(missing()));
+            }
         }
         let other = Error::new(Class::HostIo, "standard output: full");
         let (r, _) = end(Err(other), true, false);
@@ -536,23 +542,35 @@ mod tests {
     }
 
     #[test]
-    fn an_export_of_a_name_that_damage_can_hide_has_last_words() {
-        let missing = || Error::new(Class::NotFound, "/a: no such file or directory");
-        let end = |damage| {
+    fn files_that_nobody_can_check_are_an_error_said_once() {
+        for (names, export, want) in [
+            (false, true, "1 file was copied that could not be checked."),
+            (
+                true,
+                true,
+                "1 file was copied that could not be checked, and files may be missing.",
+            ),
+            (false, false, "1 file could not be checked."),
+        ] {
             let mut err = Vec::new();
             let mut report = Report::new(&mut err);
-            report.nothing_copied();
-            report.end(Err(missing()), damage, Notes::default())
-        };
-        assert_eq!(end(None), Err(missing()));
-        assert_eq!(end(Some(Damage::of_btrees(&["extents"]))), Err(missing()));
-        let e = end(Some(Damage::of_btrees(&["dirents"]))).unwrap_err();
-        assert_eq!(e.class, Class::Read);
-        assert_eq!(
-            e.msg,
-            "Export finished, but nothing was copied: /a: no such file or directory: \
-             the damage may be why"
-        );
+            report.keep();
+            report.unchecked("/f", "inodes");
+            report.unchecked_folder("/d", names, "inodes");
+            if export {
+                let details = Some("btrees: inodes".into());
+                report.ended(GOOD, false, None, details, |text| {
+                    assert!(text.starts_with("Damaged parts of the index: btrees: inodes\n"));
+                    assert!(text.contains("not checked: /f: inodes\nfolder not checked: /d: "));
+                    Ok("list".into())
+                });
+            }
+            let e = report.end(Ok(()), None, Notes::default()).unwrap_err();
+            assert_eq!(e.class, Class::Read);
+            let want = format!("Part of the disk's index is damaged. {want}");
+            assert!(e.msg.ends_with(&want), "{}", e.msg);
+            assert!(err.is_empty());
+        }
     }
 
     #[test]
@@ -584,7 +602,7 @@ mod tests {
         report.keep();
         met(&mut report);
         let mut text = String::new();
-        report.ended(GOOD, false, None, |t| {
+        report.ended(GOOD, false, None, None, |t| {
             text = t.into();
             Ok("list".into())
         });
@@ -598,7 +616,7 @@ mod tests {
         let mut report = Report::new(&mut err);
         report.keep();
         report.unwritten("/f", "refused");
-        report.ended(GOOD, false, None, |_| Ok("list".into()));
+        report.ended(GOOD, false, None, None, |_| Ok("list".into()));
         let e = report
             .end(
                 Ok(()),
@@ -609,11 +627,12 @@ mod tests {
         assert_eq!(e.class, Class::HostIo);
         assert_eq!(
             e.msg,
-            "Export finished, but the image is damaged.\n  3 files copied\n  \
-             1 problem with writing to the target\n  (list: list)"
+            "Export finished with errors.\n  3 files copied\n  \
+             1 problem with writing to the target\n  (list: list)\n\
+             Part of the disk's index is damaged, and files may be missing."
         );
         let said = String::from_utf8(err).unwrap();
-        assert!(said.ends_with("(Damaged: btrees: inodes)\n"));
+        assert_eq!(said, "bcm: not written: /f: refused\n");
     }
 
     #[test]
@@ -624,7 +643,7 @@ mod tests {
         assert!((190..200).contains(&listed), "{listed}");
         assert!(text.len() <= MAX_KEPT + 100);
         let last = format!(
-            "... and {0} more ({0} not read or not written, 0 not verified, 0 too large, 0 not \
+            "... and {0} more ({0} not read or not written, 0 not checked, 0 too large, 0 not \
              supported): \
              this list ends at 16777216 bytes",
             300 - listed
@@ -661,7 +680,7 @@ mod tests {
         );
         assert!(text.len() <= MAX_KEPT + 200);
         let last = format!(
-            "... and {0} more (0 not read or not written, 0 not verified, 0 too large, {0} not \
+            "... and {0} more (0 not read or not written, 0 not checked, 0 too large, {0} not \
              supported): \
              this list ends at 16777216 bytes",
             301 - links
@@ -673,25 +692,25 @@ mod tests {
     fn r3_damaged_files_come_first_in_the_list_and_are_counted_apart() {
         let (text, said) = listed(|report| {
             for _ in 0..150 {
-                report.bad_file("/fine", Verdict::Unverified, false, "extents");
+                report.unchecked("/fine", "extents");
             }
-            report.bad_file("/bad", Verdict::Damaged, false, "EIO");
+            report.damaged_file("/bad", false, "EIO");
         });
         assert_eq!(text.lines().next(), Some("not read: /bad: EIO"));
         assert_eq!(
             text.lines()
-                .filter(|l| *l == "not verified: /fine: extents")
+                .filter(|l| *l == "not checked: /fine: extents")
                 .count(),
             150
         );
-        assert_eq!(said.matches("not verified: /fine").count(), 100);
+        assert!(!said.contains("/fine"), "{said}");
         assert!(said.contains("bcm: not read: /bad: EIO\n"));
 
         // and get their room from the others
         let path = |of: &str| format!("/{of}{}", "p".repeat(MAX_KEPT / 200));
         let (text, _) = listed(|report| {
             for _ in 0..300 {
-                report.bad_file(&path("fine"), Verdict::Unverified, false, "extents");
+                report.unchecked(&path("fine"), "extents");
             }
             report.unread(&path("lost"), "EIO");
         });
@@ -702,7 +721,11 @@ mod tests {
     #[test]
     fn what_was_not_read_is_counted_before_the_damage_is_said() {
         let (r, said) = end(Ok(()), true, true);
-        assert!(r.unwrap_err().msg.starts_with("the image is damaged"));
+        assert!(
+            r.unwrap_err()
+                .msg
+                .starts_with("Part of the disk's index is damaged")
+        );
         assert!(said.starts_with("bcm: not read: /f: EIO\nbcm: not read, in all: 1."));
         assert_eq!(said.lines().count(), 2);
     }
@@ -712,8 +735,8 @@ mod tests {
         let mut err = Vec::new();
         let mut report = Report::new(&mut err);
         report.keep();
-        report.bad_file("/f", Verdict::Damaged, false, "EIO");
-        report.ended(GOOD, false, None, |_| Ok("bcm-skipped.txt".into()));
+        report.damaged_file("/f", false, "EIO");
+        report.ended(GOOD, false, None, None, |_| Ok("bcm-skipped.txt".into()));
         let e = report
             .end(
                 Ok(()),
@@ -739,9 +762,10 @@ mod tests {
             let r = Report::new(&mut err).end(Ok(()), damage, notes);
             assert_eq!(r.is_err(), damaged);
             let said = String::from_utf8(err).unwrap();
-            // the error says it too
+            // the error says what to do
             let want = if damaged {
-                ""
+                "bcm: a device of this filesystem is missing (1 of 2 found): files may be missing \
+                 or wrong. What was read is still there.\n"
             } else {
                 "bcm: note: one is missing\n"
             };
@@ -774,7 +798,7 @@ mod tests {
         let mut err = Vec::new();
         let mut report = Report::new(&mut err);
         report.keep();
-        report.ended(Good::default(), false, None, |_| Ok("list".into()));
+        report.ended(Good::default(), false, None, None, |_| Ok("list".into()));
         let notes = Notes {
             last_use: LastUse::new(Left::CutOff, 0, 0),
             ..Notes::default()
@@ -802,7 +826,7 @@ mod tests {
             let mut err = Vec::new();
             let mut report = Report::new(&mut err);
             report.keep();
-            report.ended(Good::default(), rescue, None, |_| Ok("list".into()));
+            report.ended(Good::default(), rescue, None, None, |_| Ok("list".into()));
             let r = report.end(Ok(()), damage(), Notes::default());
             let e = r.unwrap_err();
             assert_eq!(e.class, Class::Read);
@@ -810,11 +834,11 @@ mod tests {
                 e.msg,
                 format!(
                     "Export finished, but {OLDER}: newer files or changes can be missing.\n  \
-                     0 files copied"
+                     0 files copied\n{}",
+                    damage().unwrap().lines(None, false)[0]
                 )
             );
-            let said = String::from_utf8(err).unwrap();
-            assert!(said.starts_with(&format!("bcm: {OLDER}: ")), "{said}");
+            assert!(err.is_empty());
         }
     }
 

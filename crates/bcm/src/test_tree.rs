@@ -467,6 +467,10 @@ impl Tree for TestTree {
         PIECE as u64
     }
 
+    fn details(&self) -> Option<String> {
+        None
+    }
+
     fn damaged(&self) -> bool {
         self.damaged
     }

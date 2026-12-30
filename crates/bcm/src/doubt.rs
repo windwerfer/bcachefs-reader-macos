@@ -110,6 +110,8 @@ pub struct Evidence {
     pub damage: Option<Doubt>,
     /// Why nobody can tell: what of the index that leads to it is damaged.
     pub index: Option<String>,
+    /// Or what in the index contradicts it.
+    pub conflict: Option<&'static str>,
     /// It has data without a checksum: whether that is right nobody can tell
     /// either, but its owner wanted it so.
     pub unchecked: bool,
@@ -155,16 +157,19 @@ impl Evidence {
         Evidence {
             damage,
             index: self.index.or(other.index),
+            conflict: self.conflict.or(other.conflict),
             unchecked: self.unchecked || other.unchecked,
             noted: self.noted.or(other.noted),
         }
     }
 
     pub fn verdict(&self) -> Option<Verdict> {
-        match (&self.damage, &self.index) {
-            (Some(_), _) => Some(Verdict::Damaged),
-            (None, Some(_)) => Some(Verdict::Unverified),
-            (None, None) => None,
+        if self.damage.is_some() {
+            Some(Verdict::Damaged)
+        } else if self.index.is_some() || self.conflict.is_some() {
+            Some(Verdict::Unverified)
+        } else {
+            None
         }
     }
 
@@ -173,6 +178,7 @@ impl Evidence {
         let index = self.index.iter();
         let mut why: Vec<_> = self.damage.iter().map(|d| d.why.clone()).collect();
         why.extend(self.noted.clone());
+        why.extend(self.conflict.map(str::to_owned));
         why.extend(index.map(|i| format!("the index that leads to it is {damaged} ({i})")));
         why
     }
@@ -183,11 +189,11 @@ impl Evidence {
             .join("; ")
     }
 
-    /// An error, if there is anything.
+    /// An error if the file is known to be damaged. One that nobody can check is given.
     pub fn refused(&self) -> Result<()> {
         match self.verdict() {
-            Some(_) => Err(Error::new(Class::Read, self.why())),
-            None => Ok(()),
+            Some(Verdict::Damaged) => Err(Error::new(Class::Read, self.why())),
+            _ => Ok(()),
         }
     }
 
@@ -198,7 +204,7 @@ impl Evidence {
 
     /// Whether its inode, which says what kind of file it is, may be wrong.
     pub fn of_the_inode(&self) -> bool {
-        self.damage.is_some() || self.index.as_deref() == Some("inodes")
+        self.damage.is_some() || self.conflict.is_some() || self.index.as_deref() == Some("inodes")
     }
 }
 
@@ -324,7 +330,7 @@ mod tests {
         assert_eq!(Evidence::default().verdict(), None);
         assert_eq!(Evidence::default().refused(), Ok(()));
         assert_eq!(index.verdict(), Some(Verdict::Unverified));
-        assert_eq!(index.refused().unwrap_err().class, Class::Read);
+        assert_eq!(index.refused(), Ok(()), "it is given");
 
         let both = damaged("a", u64::MAX).and(damaged("b", 1)).and(index);
         assert_eq!(both.verdict(), Some(Verdict::Damaged));

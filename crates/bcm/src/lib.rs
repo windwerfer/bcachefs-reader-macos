@@ -34,6 +34,7 @@ use bcm_core::cli::{self, Command, Source};
 use bcm_core::error::{Class, Error, Result};
 use bcm_core::listing::{Entry, Kind, Subvol};
 use bcm_core::volume;
+use doubt::Evidence;
 use engine::Image;
 use export::{How, export};
 use host::System;
@@ -41,7 +42,7 @@ use mount::Mount;
 use report::Report;
 use std::ffi::OsString;
 use std::io::Write;
-use walk::{Tree, below, kind, leaf, mode, of, other_kind, resolve, shown, walk};
+use walk::{Tree, below, follow, kind, leaf, mode, of, other_kind, shown, walk};
 
 const UPSTREAM: &str = include_str!("../../../UPSTREAM");
 
@@ -198,12 +199,12 @@ fn subvolumes(
     Ok(())
 }
 
-/// An error if nobody can tell whether a change of the file @inum was cut off: its
-/// line may be wrong, and is given all the same.
-fn whole(img: &dyn Tree, inum: SubvolInum, bi: &InodeUnpacked) -> Result<()> {
-    match kind(bi)? {
-        Kind::File => img.cut_off(inum).refused(),
-        _ => Ok(()),
+/// Why nobody can check the line of @inum, of this @kind, that @entry leads to.
+fn of_the_line(img: &dyn Tree, inum: SubvolInum, kind: Kind, entry: Evidence) -> Evidence {
+    let found = entry.and(img.inode_evidence(inum));
+    match kind {
+        Kind::File => found.and(img.cut_off(inum)),
+        _ => found,
     }
 }
 
@@ -214,20 +215,27 @@ fn list(
     out: &mut dyn Write,
     report: &mut Report<'_>,
 ) -> Result<()> {
-    let (inum, bi) = resolve(img, path)?;
-    if kind(&bi).map_err(|e| of(path, e))? != Kind::Dir {
+    let way = follow(img, path)?;
+    let (inum, bi) = (way.inum, way.inode);
+    let top = kind(&bi).map_err(|e| of(path, e))?;
+    if top != Kind::Dir {
         let line = entry(img, leaf(path).to_vec(), inum, &bi);
         let line = line.map_err(|e| of(path, e))?.line();
         write_out(out, format!("{line}\n").as_bytes())?;
-        let sure = whole(img, inum, &bi).and_then(|()| img.inode_evidence(inum).refused());
-        return sure.map_err(|e| of(path, e));
+        let found = of_the_line(img, inum, top, way.entries);
+        if found.verdict().is_some() {
+            report.unchecked(&below(path, b""), found.why());
+        }
+        return Ok(());
+    }
+    if way.entries.verdict().is_some() || img.doubtful_names(inum) {
+        let names = img.doubtful_names(inum);
+        report.unchecked_folder(&below(path, b""), names, way.entries.why());
     }
     walk(img, path, (inum, bi), recursive, report, &mut |e| {
-        e.entry.refused()?;
         let line = entry(img, e.path.clone(), e.inum, &e.inode)?.line();
         write_out(out, format!("{line}\n").as_bytes())?;
-        whole(img, e.inum, &e.inode)?;
-        Ok(img.inode_evidence(e.inum))
+        Ok(of_the_line(img, e.inum, e.kind, e.entry.clone()))
     })
 }
 
@@ -264,14 +272,18 @@ fn cat(
     out: &mut dyn Write,
     report: &mut Report<'_>,
 ) -> Result<()> {
-    let (inum, bi) = resolve(img, path)?;
+    let way = follow(img, path)?;
+    let (inum, bi) = (way.inum, way.inode);
     match kind(&bi).map_err(|e| of(path, e))? {
         Kind::File => {
             let advice = advice(img.damaged(), "this size may be wrong; if it looks right");
             within_limit(&shown(path), bi.bi_size, max_output, &advice)?;
             img.read_file((inum, &bi), &mut |d| write_out(out, d))?;
-            let evidence = img.evidence((inum, &bi));
+            let evidence = img.evidence((inum, &bi)).and(way.entries);
             evidence.refused().map_err(|e| of(path, e))?;
+            if evidence.verdict().is_some() {
+                report.unchecked(&below(path, b""), evidence.why());
+            }
             if let Some(why) = evidence.noted {
                 report.noted(&below(path, b""), why);
             }
@@ -279,7 +291,7 @@ fn cat(
         }
         k => {
             let no = format!("not a regular file (type {})", k.letter());
-            Err(other_kind(img, path, inum, &no))
+            Err(other_kind(path, &no))
         }
     }
 }
@@ -384,7 +396,7 @@ mod tests {
     }
 
     #[test]
-    fn an_entry_that_its_inode_does_not_know_is_not_listed_as_right() {
+    fn an_entry_that_its_inode_does_not_know_is_given_and_counted() {
         let img = TestTree::new()
             .dir("a")
             .dir("a/b")
@@ -396,24 +408,26 @@ mod tests {
             .wrong_entry("h");
         let (code, paths, said) = listed(&img);
         assert_eq!(code, 6, "{said}");
-        assert_eq!(paths, ["a", "g", "a/b", "a/b/f"]);
-        assert!(said.contains("bcm: not read: /again: its inode names another place"));
-        assert!(said.contains("bcm: not read: /h: its inode names another place"));
+        assert_eq!(paths, ["a", "again", "g", "h", "a/b", "a/b/f"]);
+        assert_eq!(said, format!("bcm: {ONE}\n"));
 
         let path = |p: &str| p.split('/').map(|c| c.into()).collect::<Vec<Vec<u8>>>();
-        let cat = |p| cat_to(&img, &path(p), 9, &mut Vec::new());
-        assert_eq!(cat("a/b/f"), Ok(()));
-        // also what is below it, or is not there
-        for wrong in ["h", "again/f", "again/none", "h/none"] {
-            let e = cat(wrong).unwrap_err();
-            assert_eq!(e.class, Class::Read, "{wrong}: {}", e.msg);
-        }
+        let cat = |p| {
+            let mut out = Vec::new();
+            let (code, _) = ended(|report| cat(&img, &path(p), 9, &mut out, report));
+            (code, out)
+        };
+        let one = || b"1".to_vec();
+        assert_eq!(cat("a/b/f"), (0, one()));
+        // also what is below it; what is not there is just that
+        assert_eq!([cat("h"), cat("again/f")], [(6, one()), (6, one())]);
+        assert_eq!((cat("again/none").0, cat("h/none").0), (5, 5));
         let list = |p| ended(|report| list(&img, &path(p), false, &mut Vec::new(), report));
         assert_eq!((list("a/b").0, list("again").0, list("h").0), (0, 6, 6));
     }
 
     #[test]
-    fn what_its_directory_calls_something_else_is_neither_listed_nor_read_as_right() {
+    fn what_its_directory_calls_something_else_is_given_and_counted() {
         let img = TestTree::new()
             .dir("d")
             .listed_as("d", Kind::File)
@@ -422,12 +436,13 @@ mod tests {
             .listed_as("f", Kind::Symlink)
             .file("g", b"1");
         let (code, paths, said) = listed(&img);
-        assert_eq!((code, paths), (6, vec!["g".to_owned()]), "{said}");
-        assert!(said.contains("bcm: not read: /f: its directory and its inode disagree"));
+        assert_eq!(code, 6, "{said}");
+        assert_eq!(paths, ["d", "f", "g", "d/f"]);
+        assert_eq!(said, format!("bcm: {ONE}\n"));
         for path in [&[b"f".to_vec()][..], &[b"d".to_vec(), b"f".to_vec()]] {
             let mut out = Vec::new();
-            let e = cat_to(&img, path, 9, &mut out).unwrap_err();
-            assert_eq!((e.class, out.len()), (Class::Read, 0), "{}", e.msg);
+            let (code, said) = ended(|report| cat(&img, path, 9, &mut out, report));
+            assert_eq!((code, &out[..]), (6, &b"1"[..]), "{said}");
         }
     }
 
@@ -449,13 +464,11 @@ mod tests {
 
     #[test]
     fn a_file_that_nobody_can_verify_is_given_with_an_error() {
-        let index = "the index that leads to it is damaged, or not all of it could be read";
         let img = TestTree::new().file("f", b"12").dir("d");
         let img = img.cut_offs_unread();
         let (code, paths, said) = listed(&img);
         assert_eq!((code, paths), (6, vec!["d".into(), "f".into()]));
-        assert!(said.starts_with(&format!("bcm: not read: /f: {index} (logged_ops)\n")));
-        assert!(said.contains("bcm: not read, in all: 1."), "{said}");
+        assert_eq!(said, format!("bcm: {ONE}\n"));
 
         let f = [b"f".to_vec()];
         let mut out = Vec::new();
@@ -466,30 +479,17 @@ mod tests {
         let unverified = TestTree::new().file("f", b"12").unverified("f");
         for (img, what) in [(&img, "logged_ops"), (&unverified, "inodes")] {
             let mut out = Vec::new();
-            let e = cat_to(img, &f, 9, &mut out).unwrap_err();
-            assert_eq!((e.class, &out[..]), (Class::Read, &b"12"[..]));
-            assert_eq!(e.msg, format!("/f: {index} ({what})"));
+            let (code, said) = ended(|report| cat(img, &f, 9, &mut out, report));
+            assert_eq!((code, &out[..]), (6, &b"12"[..]), "{what}");
+            assert_eq!(said, format!("bcm: {ONE}\n"));
         }
     }
 
-    #[test]
-    fn a_wrong_kind_is_damage_only_if_nobody_can_verify_the_inode() {
-        let d = [b"d".to_vec()];
-        let img = || TestTree::new().dir("d").damaged();
-        for (img, class) in [
-            (img(), Class::Usage),
-            (img().unverified_by("d", "extents"), Class::Usage),
-            (img().unverified("d"), Class::Read),
-            (img().unverified_by("d", doubt::ALL), Class::Read),
-        ] {
-            let e = cat_to(&img, &d, 9, &mut Vec::new()).unwrap_err();
-            assert_eq!(e.class, class, "{e}");
-            assert!(e.msg.starts_with("/d: not a regular file (type d)"), "{e}");
-        }
-    }
+    /// What is said once of a file that nobody can check.
+    const ONE: &str = "Part of the disk's index is damaged. 1 file could not be checked.";
 
     #[test]
-    fn an_entry_whose_inode_nobody_can_verify_is_listed_and_named() {
+    fn what_nobody_can_check_is_listed_and_counted() {
         let img = TestTree::new()
             .dir("d")
             .unverified("d")
@@ -501,20 +501,14 @@ mod tests {
         let (code, paths, said) = listed(&img);
         assert_eq!(code, 6, "{said}");
         assert_eq!(paths, ["d", "data", "good", "d/f"]);
-        let why = "the index that leads to it is damaged, or not all of it could be read";
-        let want = [
-            format!("bcm: not verified: /d: {why} (inodes)"),
-            format!("bcm: not verified: /d/f: {why} (all of it)"),
-            "bcm: listed, but not verified, in all: 2. Size, mode and time may be wrong.".into(),
-        ];
-        assert_eq!(said.lines().collect::<Vec<_>>(), want);
+        assert_eq!(said, format!("bcm: {ONE}\n"));
 
         let path = [b"d".to_vec(), b"f".to_vec()];
         let mut out = Vec::new();
         let (code, said) = ended(|report| list(&img, &path, false, &mut out, report));
         assert_eq!(code, 6, "{said}");
         assert!(out.ends_with(b"f\n"));
-        assert_eq!(said, format!("bcm: /d/f: {why} (all of it)\n"));
+        assert_eq!(said, format!("bcm: {ONE}\n"));
     }
 
     #[test]

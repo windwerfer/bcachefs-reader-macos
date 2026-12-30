@@ -146,7 +146,9 @@ LIES = [
     ("list of a damaged node: files may be missing, unsaid", "damaged-inodes", {"command": "list", "err": index(152)},
      "list: of the index it says"),
     ("list of planned damage: files may be missing, for nothing", "wrong-entries",
-     {"command": "list", "unsaid": "index is damaged", "more": index(5, missing=True)}, "list: of the index it says"),
+     {"command": "list", "unsaid": "index is damaged", "more": index(6, missing=True)}, "list: of the index it says"),
+    ("list of planned damage: what is in a wrong folder is not counted", "wrong-entries",
+     {"command": "list", "unsaid": "index is damaged", "more": index(5)}, "list: of the index it says"),
     ("list of planned damage: the index", "wrong-entries", {"command": "list", "unsaid": "index is damaged"},
      "list: of the index it says nothing"),
     ("list of a damaged node: a file is named", "damaged-inodes",
@@ -308,7 +310,14 @@ RESCUE_LIES = [
      "rescue: f03.unverified.txt: other data"),
     ("a folder of a damaged node is not named", "damaged-inodes", {"unlisted": "/many/d08: "},
      "rescue: does not name as folder not checked: many/d08"),
-    ("files that are not there are counted", "damaged-inodes", {"unsaid": "index is damaged", "more": index(152, True, True)},
+    ("files that nobody can check are called good", "wrong-entries",
+     {"unlisted": "^not checked: ", "unsaid": "index is damaged|good files", "more": "  9999 good files left out\n" + index()},
+     "rescue: good files left out: 9999 in the last words"),
+    ("one that nobody can check is not named", "wrong-entries", {"unlisted": "/links/a/lost: "},
+     "in expected.tsv: not checked: links/a/lost"),
+    ("files that nobody can check are not counted", "wrong-entries", {"unsaid": "index is damaged", "more": index()},
+     "rescue: of the index it says"),
+    ("files that are not there are counted as copied", "damaged-inodes", {"unsaid": "index is damaged", "more": index(152, True, True)},
      "rescue: of the index it says"),
     ("one is not in the list", "cut-off", {"unlisted": "/cut/inserted.bin: "},
      "rescue: not read: cut/inserted.bin: not in the list"),
@@ -573,10 +582,11 @@ class Test(unittest.TestCase):
             cats = {p: by[p]["sha256"] for p in UNSURE if by[p]["kind"] == "f"}
             cats.update({"names/to-folder/inside.txt": by["names/folder/inside.txt"]["sha256"],
                          "names/to-subvolume/empty": check.hashlib.sha256(b"").hexdigest()})
-            return {"entries": left, "says": lines(UNREAD, "not read"), "says_list": index(5), "says_cat": index(1),
+            return {"entries": left, "says": lines(UNREAD, "not read"), "says_list": index(len(UNSURE)), "says_cat": index(1),
                     "export": [dict(e, perm=0o700) if e["path"] == UNSURE_FOLDERS[0] else e for e in left],
                     "says_export": lines(UNSURE, "not checked") + folders + last(skipped=2) + index(6, True),
-                    "saved": lines(UNREAD, "not read") + folders + last(skipped=2, left_out=good(left)) + index(),
+                    "saved": lines(UNREAD, "not read") + lines(UNSURE, "not checked") + folders
+                             + last(skipped=2, left_out=good(left) - len(UNSURE)) + index(6),
                     "cats": dict({p: [6, sha] for p, sha in cats.items()}, **{"links/b/lost": [5, None]})}
         if name == "damaged-inodes":
             by["many/d07"]["perm"] = 0o754
@@ -585,7 +595,8 @@ class Test(unittest.TestCase):
             return {"says_list": index(len(files), missing=True), "says_cat": index(1, missing=True), "says": "",
                     "details": "Damaged parts of the index: btrees: inodes\n",
                     "says_export": folders + lines(files, "not checked") + index(len(files), True, True),
-                    "saved": folders + last(left_out=good(entries)) + index(missing=True),
+                    "saved": folders + lines(files, "not checked") + last(left_out=good(entries) - len(files))
+                             + index(len(files), missing=True),
                     "cats": {p: [6, by[p]["sha256"]] for p in files}}
         blobs = os.path.join(cls.state, "blobs")
         with open(os.path.join(blobs, by[TRUNCATED]["sha256"]), "rb") as f:

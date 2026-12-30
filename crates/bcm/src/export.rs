@@ -10,7 +10,7 @@ use crate::plan::{Plan, Planned, TOP};
 use crate::report::Report;
 use crate::rescue::{Stepped, salvage};
 use crate::walk::{
-    Tree, below, follow, host_shown, kind, mode, of, other_kind, pieces, shown, walk,
+    Tree, below, doubted, follow, host_shown, kind, mode, of, other_kind, pieces, shown, walk,
 };
 use crate::{advice, host, within_limit};
 use bcm_core::error::{Class, Error, Result};
@@ -162,11 +162,7 @@ fn past_limit(size: u64, room: u64, max: u64) -> String {
 /// The directory @path, as the first of an Export's @doubted, if the image
 /// cannot be trusted on where it is or what it holds.
 fn doubted_above(img: &dyn Tree, path: &[Vec<u8>], report: &mut Report<'_>) -> HashSet<usize> {
-    let bad = |n: usize| {
-        follow(img, &path[..n])
-            .is_ok_and(|way| way.entries.verdict().is_some() || img.doubtful_names(way.inum))
-    };
-    if !(0..=path.len()).any(bad) {
+    if !doubted(img, path) {
         return HashSet::new();
     }
     report.unchecked_folder(&shown(path), DOUBTFUL_NAMES);
@@ -215,7 +211,7 @@ enum Failed<'a> {
     Host(io::Error),
     /// The host does not take its name, or has it already for another entry: why.
     Name(String),
-    /// It is good, and good files are not wanted; whether the target has it from an
+    /// It is not known to be damaged, and only damaged files are wanted; whether the target has it from an
     /// export before.
     LeftOut(bool),
     /// There is no room for it in the output limit: why.
@@ -292,7 +288,7 @@ impl<'a> Export<'a> {
         done.or_else(|why| self.failed(e, why, report))
     }
 
-    /// What was @found of @e, which is copied, said if there is anything to say.
+    /// What was @found of @e, which is not known to be damaged, said if there is anything to say.
     fn note(&mut self, e: &Planned, found: Evidence, report: &mut Report<'_>) {
         if found.verdict().is_some() {
             report.unchecked(
@@ -309,6 +305,13 @@ impl<'a> Export<'a> {
             Failed::Above => {}
             Failed::Folder(dir, why) => return self.failed(dir, *why, report),
             Failed::LeftOut(there) => {
+                let mut lost = self.lost();
+                self.suspect(e, &mut lost);
+                if lost.verdict().is_some() {
+                    self.files.unchecked += 1;
+                    self.note(e, lost.evidence, report);
+                    return Ok(());
+                }
                 self.files.left_out += 1;
                 self.files.absent += u64::from(!there);
             }
@@ -435,10 +438,10 @@ impl<'a> Export<'a> {
         }
     }
 
-    /// What to say of the good file or link @e where only the others are saved: an
-    /// export before gave it, unless the target does not take its name, or has it
-    /// already for another entry.
-    fn good_one(&mut self, e: &'a Planned) -> Failed<'a> {
+    /// What to say of the file or link @e, not known to be damaged, where only the others
+    /// are saved: an export before gave it, unless the target does not take its name, or
+    /// has it already for another entry.
+    fn not_damaged(&mut self, e: &'a Planned) -> Failed<'a> {
         if self.folder(e.above) != Folder::There {
             return Failed::LeftOut(false);
         }
@@ -561,7 +564,7 @@ impl<'a> Export<'a> {
             return Err(bad(&lost, |why| why));
         }
         if !self.how.good() {
-            return Err(self.good_one(e));
+            return Err(self.not_damaged(e));
         }
         let spot = self.spot(e).map_err(Failed::Host)?;
         match self.target.link(&to, spot.dir.as_fd(), &spot.name) {
@@ -642,7 +645,7 @@ impl<'a> Export<'a> {
     fn file(&mut self, e: &'a Planned, report: &mut Report<'_>) -> Done<'a, Evidence> {
         if !self.how.good() {
             if !self.to_rescue(e) {
-                return Err(self.good_one(e));
+                return Err(self.not_damaged(e));
             }
             let size = e.inode.bi_size;
             if size > self.room {
@@ -1590,6 +1593,46 @@ mod tests {
     }
 
     #[test]
+    fn a_rescue_of_damaged_files_alone_does_not_call_good_what_nobody_can_check() {
+        let img = |bad: bool| {
+            let img = TestTree::new()
+                .file("a", b"1")
+                .unverified("a")
+                .symlink("l", b"a")
+                .wrong_entry("l")
+                .file("good", b"1");
+            if bad {
+                img.file_cut("z", b"two", 0)
+            } else {
+                img
+            }
+        };
+        let how = How {
+            all: false,
+            ..RESCUE
+        };
+        for (img, skipped) in [(img(false), ""), (img(true), "\n  1 damaged file skipped")] {
+            let to = Scratch::new("unchecked-only-rescue");
+            let (code, said) = ended(|report| export(&img, &System, &[], &to.0, how, report));
+            assert_eq!(code, 6, "{said}");
+            let end = format!(
+                "bcm: Export finished with errors.{skipped}\n  \
+                 1 good file left out: --rescue --all copies it too\n  \
+                 1 of these is not in this folder from an export before\n  \
+                 (list: bcm-skipped.txt)\n\
+                 Part of the disk's index is damaged. 2 files could not be checked.\n"
+            );
+            assert!(said.ends_with(&end), "{said}");
+            assert_eq!(to.holds(), ["bcm-skipped.txt"]);
+            let named = list(&to);
+            for path in ["/a", "/l"] {
+                let line = format!("not checked: {path}: ");
+                assert!(named.iter().any(|l| l.starts_with(&line)), "{named:?}");
+            }
+        }
+    }
+
+    #[test]
     fn r7_a_rescue_leaves_the_file_there_that_has_the_name_of_a_bad_one() {
         let to = Scratch::new("only-there");
         std::fs::create_dir(&to.0).unwrap();
@@ -1658,7 +1701,8 @@ mod tests {
                  2 damaged files skipped\n"
             ));
             assert!(
-                said.contains("\n  5 good files left out: --rescue --all copies them too\n"),
+                said.contains("\n  4 good files left out: --rescue --all copies them too\n")
+                    && said.contains(" 1 file could not be checked."),
                 "{said}"
             );
             assert_eq!(to.holds().contains(&"l -> a".to_owned()), before > 0);
@@ -1940,7 +1984,8 @@ mod tests {
                 .collect();
             let large: Vec<_> = large.iter().map(|l| &l[12..13]).collect();
             assert_eq!(large, past, "{said}");
-            assert!(said.contains("\n  4 good files left out: "), "{said}");
+            assert!(said.contains("\n  2 good files left out: "), "{said}");
+            assert!(said.contains(" 2 files could not be checked."), "{said}");
         }
         assert!(img.reads() < 200, "{}", img.reads());
     }

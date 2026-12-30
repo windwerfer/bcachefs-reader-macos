@@ -12,6 +12,8 @@ pub struct Good {
     pub left_out: u64,
     /// Those of them that are not in the target from an export before either.
     pub absent: u64,
+    /// And those left out that nobody can check, which are none of the good ones.
+    pub unchecked: u64,
 }
 
 /// What an export came to.
@@ -26,7 +28,7 @@ pub struct Ending {
     pub damaged: u64,
     /// Those of them of which a part was kept.
     pub parts: u64,
-    /// Files and links copied that nobody can check, as the index is damaged.
+    /// Files and links that nobody can check, as the index is damaged, copied or left out.
     pub unchecked: u64,
     /// What there is to say of the damage of the image, a line each.
     pub damage: Vec<String>,
@@ -197,9 +199,14 @@ impl Ending {
                 "files skipped that cannot be read",
             ),
             (
-                self.unchecked,
+                self.unchecked - self.good.unchecked,
                 "file copied that could not be checked",
                 "files copied that could not be checked",
+            ),
+            (
+                self.good.unchecked,
+                "file left out that could not be checked",
+                "files left out that could not be checked",
             ),
         ]
     }
@@ -451,6 +458,11 @@ mod tests {
                  (list: bcm-skipped.txt)\n{give}"
             )
         );
+        end.good.unchecked = 1;
+        let said = end.text(state, "");
+        assert!(said.contains("\n  1 file left out that could not be checked\n"));
+        assert!(!said.contains(" copied that "), "{said}");
+        end.good.unchecked = 0;
         (end.parts, end.rescue) = (1, true);
         assert_eq!(
             end.text(state, ""),

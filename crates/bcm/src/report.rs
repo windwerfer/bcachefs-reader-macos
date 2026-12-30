@@ -208,7 +208,7 @@ impl<'a> Report<'a> {
         self.unread(path, why);
     }
 
-    /// The file or link @path of the image is given, though nobody can check it: the end says
+    /// Nobody can check the file or link @path of the image, given or left out: the end says
     /// how many there are, and only the list of an export names them.
     pub fn unchecked(&mut self, path: &str, why: impl Display) {
         self.unchecked += 1;
@@ -384,11 +384,13 @@ impl<'a> Report<'a> {
             Ok(()) => None,
         };
         let state = damage.as_ref().map_or(State::Healthy, Damage::state);
-        let files = (self.unchecked != 0).then(|| match (&self.ending, self.unchecked) {
-            (Some(_), 1) => "1 file was copied that could not be checked".into(),
-            (Some(_), n) => format!("{n} files were copied that could not be checked"),
-            (None, 1) => "1 file could not be checked".into(),
-            (None, n) => format!("{n} files could not be checked"),
+        // a rescue of damaged files alone leaves them out
+        let copied = (self.ending.as_ref()).is_some_and(|e| e.good.unchecked == 0);
+        let files = (self.unchecked != 0).then(|| match (copied, self.unchecked) {
+            (true, 1) => "1 file was copied that could not be checked".into(),
+            (true, n) => format!("{n} files were copied that could not be checked"),
+            (false, 1) => "1 file could not be checked".into(),
+            (false, n) => format!("{n} files could not be checked"),
         });
         let files = files.as_deref();
         let damage = match damage {
@@ -533,6 +535,7 @@ mod tests {
         links: 0,
         left_out: 0,
         absent: 0,
+        unchecked: 0,
     };
 
     /// An export's list, and all it said, that met what @met notes.

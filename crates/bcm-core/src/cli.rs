@@ -44,8 +44,8 @@ the same dir; or both at once with --rescue --all. They never get their own
 names: a damaged file is NAME.incomplete, each part at its place, zeroes for what
 could not be read.
 If part of the disk's index is damaged, nobody can tell whether the files that it leads
-to are right. They are copied like all others, the end says once how many there are, the
-list names them, and the exit code is 6.
+to are right. They are copied like all others, but not by --rescue alone; the end says
+once how many there are, the list names them, and the exit code is 6.
 bcm repairs nothing. Copy a dying disk with ddrescue first, then
 give bcm the copy. A disk pulled out while in use, or a power cut, can cut off the last
 changes: bcm reads the state before them and says so, exit code 0. If the newest changes

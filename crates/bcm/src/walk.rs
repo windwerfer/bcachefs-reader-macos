@@ -187,6 +187,16 @@ pub fn follow(img: &dyn Tree, path: &[Vec<u8>]) -> Result<Way> {
     Ok(way)
 }
 
+/// Whether what the image says of the way to @path, or of the names in it, is damaged
+/// or contradicts itself: then nobody can check what is below it.
+pub fn doubted(img: &dyn Tree, path: &[Vec<u8>]) -> bool {
+    let bad = |n: usize| {
+        follow(img, &path[..n])
+            .is_ok_and(|way| way.entries.verdict().is_some() || img.doubtful_names(way.inum))
+    };
+    (0..=path.len()).any(bad)
+}
+
 /// The error that what is at @path is @no kind that the command can use.
 pub fn other_kind(path: &[Vec<u8>], no: &str) -> Error {
     Error::new(Class::Usage, format!("{}: {no}", shown(path)))
@@ -220,6 +230,8 @@ pub struct Entry {
     pub listed: Option<Kind>,
     /// What there is against the entry itself.
     pub entry: Evidence,
+    /// Whether nobody can check it for what there is against a directory above it.
+    pub doubted: bool,
 }
 
 impl Entry {
@@ -265,11 +277,11 @@ impl Memory {
     }
 }
 
-/// The entry @e, at @path, of directory @dir.
+/// The entry @e, at @path, of the directory @above, which is @doubted or not.
 fn child(
     img: &dyn Tree,
-    (dir, dir_u): File<'_>,
-    above: usize,
+    above: &Pending,
+    doubted: bool,
     e: &Listed,
     path: Vec<u8>,
 ) -> Result<Entry> {
@@ -278,17 +290,19 @@ fn child(
         let why = "its name is empty or has a `/` in it: the image is damaged";
         return Err(Error::new(Class::Read, why));
     }
+    let dir = (above.inum, &above.inode);
     let inum = img
-        .lookup(dir, dir_u, &e.name)?
+        .lookup(dir.0, dir.1, &e.name)?
         .ok_or_else(|| Error::new(Class::Read, "listed but not found"))?;
     let inode = img.inode(inum)?;
     Ok(Entry {
         path,
-        above,
+        above: above.nth,
         inum,
         kind: kind(&inode)?,
         listed: e.kind,
-        entry: img.names_back((dir, dir_u), &e.name),
+        entry: img.names_back(dir, &e.name),
+        doubted,
         inode,
     })
 }
@@ -303,6 +317,8 @@ struct Pending {
     nth: usize,
     inum: SubvolInum,
     inode: InodeUnpacked,
+    /// Whether what is in it is doubted for the way to it.
+    doubted: bool,
 }
 
 impl Pending {
@@ -377,6 +393,7 @@ pub fn walk(
         nth,
         inum: top.0,
         inode: top.1,
+        doubted: doubted(img, at),
     });
     while let Some(dir) = next {
         let (entries, read) = img.readdir(dir.inum, &dir.inode);
@@ -384,12 +401,14 @@ pub fn walk(
             return read.map_err(|e| of(at, e));
         }
         report.past_unread(&below(at, &dir.path), read, true)?;
+        // after its names are read: that can meet the damage
+        let in_doubt = dir.doubted || img.doubtful_names(dir.inum);
         let mut subdirs = Vec::new();
         for listed in entries {
             let path = join(&dir.path, &listed.name);
             let shown = below(at, &path);
             let (mut folder, mut unsure) = (false, Evidence::default());
-            let found = child(img, (dir.inum, &dir.inode), dir.nth, &listed, path);
+            let found = child(img, &dir, in_doubt, &listed, path);
             let visited = found.and_then(|e| {
                 folder = e.kind == Kind::Dir;
                 if recursive && folder && e.path.len() > MAX_PATH {
@@ -404,8 +423,8 @@ pub fn walk(
                 if !recursive || !folder {
                     return Ok(());
                 }
-                let doubted = e.entry.verdict().is_some();
-                if !doubted && !folders.is_new(e.inum)? {
+                let wrong = e.entry.verdict().is_some();
+                if !wrong && !folders.is_new(e.inum)? {
                     return Err(Error::new(
                         Class::Read,
                         "a directory reached twice: the image is damaged",
@@ -416,9 +435,10 @@ pub fn walk(
                     nth,
                     inum: e.inum,
                     inode: e.inode,
+                    doubted: in_doubt || wrong,
                 };
                 folders.memory.take(sub.size())?;
-                match doubted {
+                match wrong {
                     true => folders.later.push_back(sub),
                     false => subdirs.push(sub),
                 }

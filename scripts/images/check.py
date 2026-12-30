@@ -106,8 +106,6 @@ IN_NODE = "damaged-inodes"  # there also: what has its inode in the damaged node
 # Rows whose index is damaged, or contradicts itself, and whether files may be missing for that: only if dirents or inodes are
 # damaged. In every other row that is read, not a word of it.
 INDEXED = {IN_NODE: True, "wrong-entries": False, "subvol-loop": False}
-# How many files `list` cannot check in a row without a damaged node (expected.tsv names them for an export)
-LISTED_UNCHECKED = {"wrong-entries": 5}
 # A folder that an export makes without its mode and time, as its inode may be another's
 UNTIMED = {"wrong-entries": b"kinds/folder-as-file"}
 RESCUED = PLANNED + ("trust",)  # rows on which export --rescue is tried; trust is their undamaged tree
@@ -544,7 +542,7 @@ class Row:
         self.exports = export
         self.hashes = [image["sha256"] for image in self.entry["images"]]
         self.in_node = self.same_node()
-        self.exported = None  # what an export gave: the numbers of files and links, and of folders that may lack something
+        self.exported = None  # what an export gave: the numbers of good files and links, and of folders that may lack something
         self.listing = None  # what `list -R` gave, for the parts after it
 
     def same_node(self):
@@ -715,8 +713,14 @@ class Row:
         for what, path in sorted(named(a.err)):
             if what != "not read":
                 self.differs("list", "%s: %s" % (what, esc(path)))
-        self.index("list", a.err, LISTED_UNCHECKED.get(self.name, len(self.files_in_node)))
+        self.index("list", a.err, self.unsure)
         self.said("list", a.err)
+
+    @property
+    def unsure(self):
+        """How many files nobody can check: those in the damaged node, and those that expected.tsv names for an export."""
+        return len(self.files_in_node) + sum((row, command) == (self.name, "export") and d.startswith("not checked: ")
+                                             for row, command, d in self.report.expected)
 
     @property
     def files_in_node(self):
@@ -835,7 +839,7 @@ class Row:
         if self.name in RESCUED:
             says = self.named("export", a.err, lists)
             folders = sum(what == "not read" and got.get(p, {}).get("kind") == "d" for what, p in says)
-            self.exported = kinds["f"] + kinds["l"], folders
+            self.exported = kinds["f"] + kinds["l"] - unchecked(lists), folders
             counts.update(self.lost(says, folders, []))
         else:
             for what, path in sorted(named(a.err + b"\n" + lists)):
@@ -854,8 +858,8 @@ class Row:
 
     def named(self, command, err, lists):
         """What an export of one of RESCUED names, on stderr and in its list: the same in both, and exactly what is
-        expected. In a damaged node that is all in it. What could not be checked is only in the list; without the files if
-        they were not asked for (--rescue)."""
+        expected. In a damaged node that is all in it. What could not be checked is only in the list, also if it was not
+        asked for (--rescue)."""
         said, in_list = named(err), named(lists)
         both = said | in_list
         many = {what for what, n in collections.Counter(what for what, _ in both).items() if n > MAX_NAMED}
@@ -867,8 +871,8 @@ class Row:
             if what in UNCHECKED:
                 self.differs(command, "%s: %s: on stderr" % (what, esc(path)))
         want = {("folder not checked", p) for p in self.in_node.difference(self.files_in_node)}
+        want |= {("not checked", p) for p in self.files_in_node}
         if command == "export":
-            want |= {("not checked", p) for p in self.files_in_node}
             want |= {("not supported", p) for p, e in self.truth.items() if e["kind"] in SPECIAL}
         for what, path in sorted(want - both):
             self.differs(command, "does not name as %s: %s" % (what, esc(path)))
@@ -913,7 +917,7 @@ class Row:
         for path in sorted(p for p, e in got.items() if e["kind"] == "d" and not any(below(q, p) for q in saved)):
             self.differs("rescue", "an empty folder: " + esc(path))
         self.said("rescue", a.err + lists)
-        self.index("rescue", a.err, 0, copied=True)
+        self.index("rescue", a.err, unchecked(lists))
         self.details("rescue", lists)
         says = self.named("rescue", a.err, lists)
         if self.exported:

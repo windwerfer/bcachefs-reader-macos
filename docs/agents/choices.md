@@ -2,6 +2,8 @@
 
 Engineering choices agents made on their own, dated, newest first, one or two lines with the reason.
 
+- 2026-12-30: `export --rescue` alone names in its list each file that it leaves out because nobody can check it, and says their number, exit 6; they are
+  not counted as good. `list -R` counts the files as an export does, those below a folder with a wrong entry or damaged names included, but not special files.
 - 2026-12-30: "This disk was not removed safely. The last changes were cut off and are lost." is said if a flush of the journal is torn, or a number is missing
   before a newer one; exit 0. A disk that was only not shut down gets no word, nor one that was used while it was still marked clean ([G53](../gaps.md)).
 - 2026-12-30: "The newest changes on this disk are damaged and were left out.", exit 6, needs two torn flushes, or a whole one that was not read. A bucket of the

@@ -34,12 +34,12 @@ any	trust,wrong-entries,cut-off,cut-off-clean,damaged-inodes	export	missing node
 any	trust,wrong-entries,cut-off,cut-off-clean,damaged-inodes	export	missing nodes/char	a special file is not copied
 any	trust,wrong-entries,cut-off,cut-off-clean,damaged-inodes	export	missing nodes/pipe	a special file is not copied
 any	trust,wrong-entries,cut-off,cut-off-clean,damaged-inodes	export	missing nodes/socket	a special file is not copied
-any	wrong-entries	export	not checked: names/to-file	it leads to the inode of names/good.txt
-any	wrong-entries	export	not checked: links/a/lost	its inode remembers links/b/lost, which is gone
-any	wrong-entries	export	not checked: kinds/file-as-folder	its entry says directory, its inode file
-any	wrong-entries	export	not checked: kinds/file-as-link	its entry says symlink, its inode file
-any	wrong-entries	export	not checked: kinds/link-as-file	its entry says file, its inode symlink
-any	wrong-entries	export	not checked: kinds/folder-as-file/inside.txt	the entry of its folder is wrong
+any	wrong-entries	export,rescue	not checked: names/to-file	it leads to the inode of names/good.txt
+any	wrong-entries	export,rescue	not checked: links/a/lost	its inode remembers links/b/lost, which is gone
+any	wrong-entries	export,rescue	not checked: kinds/file-as-folder	its entry says directory, its inode file
+any	wrong-entries	export,rescue	not checked: kinds/file-as-link	its entry says symlink, its inode file
+any	wrong-entries	export,rescue	not checked: kinds/link-as-file	its entry says file, its inode symlink
+any	wrong-entries	export,rescue	not checked: kinds/folder-as-file/inside.txt	the entry of its folder is wrong
 any	wrong-entries	export,rescue	folder not checked: names/to-folder	it leads to the inode of names/folder
 any	wrong-entries	export,rescue	folder not checked: names/to-subvolume	it leads to the root of vols/a
 any	wrong-entries	export,rescue	folder not checked: kinds/folder-as-file	its entry says file, its inode directory

@@ -41,7 +41,7 @@ use mount::Mount;
 use report::Report;
 use std::ffi::OsString;
 use std::io::Write;
-use walk::{Tree, below, follow, kind, leaf, mode, of, other_kind, shown, walk};
+use walk::{Tree, below, doubted, follow, kind, leaf, mode, of, other_kind, shown, walk};
 
 const UPSTREAM: &str = include_str!("../../../UPSTREAM");
 
@@ -198,12 +198,19 @@ fn subvolumes(
     Ok(())
 }
 
-/// Why nobody can check the line of @inum, of this @kind, that @entry leads to.
-fn of_the_line(img: &dyn Tree, inum: SubvolInum, kind: Kind, entry: Evidence) -> Evidence {
-    let found = entry.and(img.inode_evidence(inum));
+/// Why nobody can check the line of @inum, of this @kind, that @entry leads to. A special
+/// file is none to be checked, if its directory, which has it @listed, says the same of it.
+fn of_the_line(
+    img: &dyn Tree,
+    inum: SubvolInum,
+    (kind, listed): (Kind, Option<Kind>),
+    entry: Evidence,
+) -> Evidence {
     match kind {
-        Kind::File => found.and(img.cut_off(inum)),
-        _ => found,
+        Kind::File => entry.and(img.inode_evidence(inum)).and(img.cut_off(inum)),
+        Kind::Dir | Kind::Symlink => entry.and(img.inode_evidence(inum)),
+        _ if listed == Some(kind) && entry.verdict().is_none() => entry,
+        _ => entry.and(img.inode_evidence(inum)),
     }
 }
 
@@ -221,19 +228,23 @@ fn list(
         let line = entry(img, leaf(path).to_vec(), inum, &bi);
         let line = line.map_err(|e| of(path, e))?.line();
         write_out(out, format!("{line}\n").as_bytes())?;
-        let found = of_the_line(img, inum, top, way.entries);
+        let found = of_the_line(img, inum, (top, None), way.entries);
         if found.verdict().is_some() {
             report.unchecked(&below(path, b""), found.why());
         }
         return Ok(());
     }
-    if way.entries.verdict().is_some() || img.doubtful_names(inum) {
+    if doubted(img, path) {
         report.unchecked_folder(&below(path, b""), way.entries.why());
     }
     walk(img, path, (inum, bi), recursive, report, &mut |e| {
         let line = entry(img, e.path.clone(), e.inum, &e.inode)?.line();
         write_out(out, format!("{line}\n").as_bytes())?;
-        Ok(of_the_line(img, e.inum, e.kind, e.entry.clone()))
+        let mut found = of_the_line(img, e.inum, (e.kind, e.listed), e.entry.clone());
+        if e.doubted && matches!(e.kind, Kind::File | Kind::Symlink) {
+            found.index.get_or_insert_with(|| "names".into());
+        }
+        Ok(found)
     })
 }
 
@@ -433,7 +444,7 @@ mod tests {
         let (code, paths, said) = listed(&img);
         assert_eq!(code, 6, "{said}");
         assert_eq!(paths, ["d", "f", "g", "d/f"]);
-        assert_eq!(said, format!("bcm: {ONE}\n"));
+        assert_eq!(said, format!("bcm: {}\n", ONE.replace("1 file", "2 files")));
         for path in [&[b"f".to_vec()][..], &[b"d".to_vec(), b"f".to_vec()]] {
             let mut out = Vec::new();
             let (code, said) = ended(|report| cat(&img, path, 9, &mut out, report));
@@ -504,6 +515,48 @@ mod tests {
         assert_eq!(code, 6, "{said}");
         assert!(out.ends_with(b"f\n"));
         assert_eq!(said, format!("bcm: {ONE}\n"));
+    }
+
+    #[test]
+    fn what_is_below_a_wrong_entry_or_damaged_names_is_counted() {
+        const THREE: &str =
+            "bcm: Part of the disk's index is damaged. 3 files could not be checked.\n";
+        let tree = || {
+            TestTree::new()
+                .dir("d")
+                .file("d/f", b"1")
+                .dir("d/e")
+                .symlink("d/e/l", b"f")
+                .file("d/e/g", b"1")
+                .pipe("d/e/p")
+                .file("good", b"1")
+        };
+        for img in [
+            tree().listed_as("d", Kind::File),
+            tree().wrong_entry("d"),
+            tree().doubtful_dir("d"),
+        ] {
+            let (code, paths, said) = listed(&img);
+            assert_eq!((code, paths.len(), &*said), (6, 7, THREE));
+        }
+        // also if the listing starts below it
+        let img = tree().doubtful_dir("d");
+        let path = [b"d".to_vec(), b"e".to_vec()];
+        let (code, said) = ended(|report| list(&img, &path, true, &mut Vec::new(), report));
+        assert_eq!((code, said), (6, THREE.replace('3', "2")));
+    }
+
+    #[test]
+    fn a_special_file_is_counted_only_if_it_may_be_something_else() {
+        let img = || TestTree::new().pipe("p");
+        let one = format!("bcm: {ONE}\n");
+        for (img, want) in [
+            (img().unverified("p"), (0, "")),
+            (img().listed_as("p", Kind::File), (6, &*one)),
+        ] {
+            let (code, _, said) = listed(&img);
+            assert_eq!((code, &*said), want);
+        }
     }
 
     #[test]

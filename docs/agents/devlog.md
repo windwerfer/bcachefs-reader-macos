@@ -114,3 +114,7 @@ One short entry per finished piece of work, append-only, oldest first.
 - 2026-12-30, goal 3: files that nobody can check are copied under their own names, listed and counted in one sentence, exit 6; `cat`, `list` and the
   mount give them too. `--rescue` is for damaged files only. The long advice, "the damage may be why" and the names of btrees are off the screen; the
   btrees are in the list. Unit tests pass on Linux. `scripts/images/` still expects the old words and names, so its checks fail until they are changed.
+- 2026-12-30, goal 3: `bcm` says less, as the owner decided: one sentence each, only if it is known, for changes that were cut off (exit 0), newest changes that are
+  damaged (exit 6) and a mark of data lost earlier (exit 0); nothing about checksums that are missing, failed reads that a copy made good, or a file whose
+  amount of data does not fit (G22, G37 closed). A file that was being cut is the shorter one. Unit tests and the made images of `crates/bcm/tests` pass on Linux;
+  by hand `list`, `show-super` and `export` gave the wanted words on six images of the small bundle. `scripts/images/` still expects the old words.

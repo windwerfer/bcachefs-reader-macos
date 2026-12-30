@@ -47,11 +47,10 @@ If part of the disk's index is damaged, nobody can tell whether the files that i
 to are right. They are copied like all others, the end says once how many there are, the
 list names them, and the exit code is 6.
 bcm repairs nothing. Copy a dying disk with ddrescue first, then
-give bcm the copy. A disk pulled out while in use, or a power cut, can leave the last
-write to the journal incomplete, and a damaged one looks the same. bcm then reads the
-state before it; a note says so, and when the disk was last plugged in, and the exit
-code stays 0. If the state is older than that, or nobody can tell, that is damage: exit
-code 6. --rescue cannot bring back what is newer.
+give bcm the copy. A disk pulled out while in use, or a power cut, can cut off the last
+changes: bcm reads the state before them and says so, exit code 0. If the newest changes
+are known to be damaged it leaves them out and says that, exit code 6. --rescue cannot
+bring them back. A file that was being shortened is the shorter one.
 The file that export was writing when it was killed is NAME.incomplete too.
 
 Export gives files and directories their permissions and the time of their last

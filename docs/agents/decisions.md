@@ -2,6 +2,10 @@
 
 The owner's decisions, dated, newest first. An entry is never edited; a new one supersedes it.
 
+## 2026-12-30: the number of a renamed file, as Finder writes it
+- If two names are one at the target, the second becomes `Readme 2.txt`, as in Finder, not `Readme (2).txt` as in the Windows reader: each reader does what is
+  usual on its system.
+
 ## 2026-12-30: a copy into a folder that holds files already
 - Files that are there are skipped by default, and that alone is a success (exit code 0), as with `cp -n` and `rsync --ignore-existing`. The end says how
   many, their names are in the list.

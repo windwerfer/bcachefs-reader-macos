@@ -68,7 +68,7 @@ type Kind = (u64, &'static str, &'static str);
 
 impl Ending {
     fn any_lost(&self) -> bool {
-        self.damaged + self.folders + self.unwritten + self.names != 0
+        self.damaged + self.folders + self.unwritten + self.names + self.other_kind != 0
     }
 
     /// The first line of it.
@@ -492,7 +492,7 @@ mod tests {
         assert_eq!(
             end.text(State::Healthy, ""),
             format!(
-                "Export finished. 0 files copied.\n  \
+                "Export finished with errors.\n  \
                  2 entries left out with all in them: {kind} their names in the target"
             )
         );

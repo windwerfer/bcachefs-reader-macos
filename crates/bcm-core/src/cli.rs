@@ -30,7 +30,8 @@ Export replaces nothing in dir: a file or link that is there already is left as 
 folder that is there gets what it lacks. So after an interrupted export the same command
 copies the rest. The end says how many files were there, and how many of them have a
 different size or date; the list names them. No content is compared, and none of that
-changes the exit code.
+changes the exit code. Where dir has something of another kind, such as a file
+for a folder, that stays, and the image's entry is left out with all in it: exit code 7.
 
 Export writes holes and zero blocks sparse where the host can, and cat gives holes as
 zeroes. A full disk ends an export. A file with holes whose size has no room in dir, or is
@@ -90,9 +91,9 @@ PATH; a file whose own name has a `:` is taken as it is. Give all disks of a fil
 if one is missing a note says so, as the others can be an old state. Paths inside the image
 are /-separated; write a byte as \\xHH and a backslash as \\\\.
 Exit codes: 0 ok, 2 usage, 3 host I/O, 4 image refused, 5 not found, 6 read error,
-or the image is damaged (stderr says so), 7 export left out a
-name that can be none or a symlink, or mount a symlink, 8 more files and folders than bcm
-holds in memory (some millions): export or list the directories one at a time.
+or the image is damaged (stderr says so), 7 export left out something for its name, for
+what dir has there, or as a symlink too long, or mount a symlink, 8 more files and folders
+than bcm holds in memory (some millions): export or list the directories one at a time.
 If several apply: that of the error that ended the command early; else 3, a file that
 could not be written; else 6; else 7.";
 

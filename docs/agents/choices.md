@@ -26,8 +26,8 @@ Engineering choices agents made on their own, dated, newest first, one or two li
   export too, and not both "there already". They are two files if the folder there spells both, whatever inode numbers it gives (FAT on a Mac gives
   all empty files one). Of a file with several names there, names that end alike in ASCII are taken for one if one has an accent as a mark of its own:
   we have no tables of characters, and a copy too many is better than a file that is missing in silence.
-- 2026-12-30: Something of another kind under the name of an entry (a link for a folder, a folder for a file) gets a line of its own at the end, as the entry
-  is not there in any form; exit 0. With `--rescue` alone a damaged file below it is "not written", exit 3: a rescue leaves out no damaged file in silence.
+- 2026-12-30: Something of another kind under the name of an entry (a link for a folder, a folder for a file) is "left out", exit 7, with all in it
+  counted, and has a line of its own at the end: the entry is not there in any form, and `cp -rn` ends with an error there too (tried on Linux). With `--rescue` alone a damaged file below it is "not written", exit 3: a rescue leaves out no damaged file in silence.
 - 2026-12-30: A list is also written if files were there already and nothing else is to be said. A `.DS_Store` that is there is one of them, exit 0
   (before: "left out", exit 7). A second `--rescue` saves each part again as `NAME.incomplete-2`: nobody can tell a part from what a killed export left.
 - 2026-12-30: `export --rescue` alone names in its list each file that it leaves out because nobody can check it, and says their number, exit 6; they are

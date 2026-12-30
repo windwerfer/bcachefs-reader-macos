@@ -90,7 +90,8 @@ pub enum Taken {
     Alike,
     /// Its size or its date does: which.
     Differs(&'static str),
-    /// It is not of the kind that the image has: what it is.
+    /// It is not of the kind that the image has: what it is, so that the entry is not there
+    /// in any form.
     OtherKind(String),
 }
 
@@ -266,7 +267,7 @@ impl<'a> Report<'a> {
     /// The host cannot hold @path of the image under its name, or cannot give it whole.
     pub fn refused_name(&mut self, path: &str, why: impl Display) {
         self.names += 1;
-        self.name("left out", self.names, path, why);
+        self.left_out(path, why);
     }
 
     /// The entry @path of the image, a @folder or not, is @new in the target: no error. The end
@@ -286,21 +287,29 @@ impl<'a> Report<'a> {
         self.list(UNSUPPORTED, "not supported", path, why);
     }
 
-    /// The entry @path of the image is left out, as its name was @taken in the target: no
-    /// error. The end says how many there are, and only the list names them; @more is said there.
-    pub fn there(&mut self, path: &str, taken: &Taken, more: &str) {
-        let (group, why) = match taken {
-            Taken::Alike => (THERE, String::new()),
-            Taken::Differs(what) => (DIFFERENT, format!("; it has a different {what}")),
-            Taken::OtherKind(what) => (DIFFERENT, format!("; {what}")),
+    /// The file or link @path of the image was in the target already, and has @another size or
+    /// date there: no error. The end says how many there are, and only the list names them.
+    pub fn there(&mut self, path: &str, another: Option<&str>) {
+        self.there += 1;
+        self.differ += u64::from(another.is_some());
+        let (group, why) = match another {
+            None => (THERE, "left as it is".into()),
+            Some(what) => (
+                DIFFERENT,
+                format!("left as it is; it has a different {what}"),
+            ),
         };
-        match taken {
-            Taken::OtherKind(_) => self.other_kind += 1,
-            _ => self.there += 1,
-        }
-        self.differ += u64::from(matches!(taken, Taken::Differs(_)));
-        let why = format!("left as it is{why}{more}");
         self.list(group, "there already", path, why);
+    }
+
+    /// @path of the image is not in the target, as something of another kind has its name.
+    pub fn other_kind(&mut self, path: &str, why: impl Display) {
+        self.other_kind += 1;
+        self.left_out(path, why);
+    }
+
+    fn left_out(&mut self, path: &str, why: impl Display) {
+        self.name("left out", self.names + self.other_kind, path, why);
     }
 
     fn name(&mut self, what: &'static str, nth: u64, path: &str, why: impl Display) {
@@ -432,7 +441,7 @@ impl<'a> Report<'a> {
             Err(e) => Some(e.class),
             Ok(()) if self.unwritten != 0 => Some(Class::HostIo),
             Ok(()) if self.any_unread() || damage.is_some() => Some(Class::Read),
-            Ok(()) if self.names != 0 => Some(Class::Name),
+            Ok(()) if self.names + self.other_kind != 0 => Some(Class::Name),
             Ok(()) => None,
         };
         let state = damage.as_ref().map_or(State::Healthy, Damage::state);
@@ -708,10 +717,10 @@ mod tests {
         let path = |of: &str| format!("/{of}{}", "p".repeat(MAX_KEPT / 200));
         let (text, said) = listed(|report| {
             for _ in 0..300 {
-                report.there(&path("there"), &Taken::Alike, "");
+                report.there(&path("there"), None);
             }
-            report.there("/other", &Taken::Differs("size"), "");
-            report.there("/kind", &Taken::OtherKind("it is a link".into()), "; more");
+            report.there("/other", Some("size"));
+            report.other_kind("/kind", "it is a link");
             report.unsupported("/pipe", "a special file");
             report.unread("/lost", "EIO");
         });
@@ -719,10 +728,10 @@ mod tests {
         assert_eq!(
             lines[..4],
             [
+                "left out: /kind: it is a link",
                 "not read: /lost: EIO",
                 "not supported: /pipe: a special file",
                 "there already: /other: left as it is; it has a different size",
-                "there already: /kind: left as it is; it is a link; more",
             ]
         );
         assert!(lines[4].starts_with("there already: /there"));

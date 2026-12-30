@@ -21,9 +21,9 @@ pub enum Class {
     /// it was read, but part of what it was read from is damaged, so files
     /// may be missing or wrong.
     Read,
-    /// The target does not take a name inside the image, or not beside another:
-    /// what has it was left out, and no name was changed. Or macOS does not take the
-    /// target of a symlink in a mount.
+    /// The target takes no name for an entry of the image, or has something of another kind
+    /// in its place: it was left out. Or macOS does not take the target of a symlink in a
+    /// mount.
     Name,
     /// The image has more files and folders than are held in memory; nothing was
     /// written.

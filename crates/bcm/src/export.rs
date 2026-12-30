@@ -388,13 +388,17 @@ impl<'a> Export<'a> {
             let why = lost.skipped() + "; what has its name in the target is left as it is";
             return report.damaged_file(&path, false, why);
         }
-        let taken = match taken {
+        let unchecked = lost.verdict().is_some();
+        let another = match taken {
+            Taken::OtherKind(what) => {
+                return report.other_kind(&path, what + &self.with_all_in(e));
+            }
             // what the image says of a file in doubt can be what is wrong
-            Taken::Differs(_) if lost.verdict().is_some() => Taken::Alike,
-            taken => taken,
+            Taken::Differs(what) if !unchecked => Some(what),
+            _ => None,
         };
-        report.there(&path, &taken, &self.with_all_in(e));
-        if !matches!(taken, Taken::OtherKind(_)) && lost.verdict().is_some() {
+        report.there(&path, another);
+        if unchecked {
             self.files.unchecked_there += 1;
             self.note(e, lost.evidence, report);
         }
@@ -658,7 +662,7 @@ impl<'a> Export<'a> {
         };
         if there.kind != Some(e.kind) {
             let (is, not) = (called(there.kind), called(Some(e.kind)));
-            return Taken::OtherKind(format!("it is {is} there, and {not} in the image"));
+            return Taken::OtherKind(format!("it is {is} in the target, and {not} in the image"));
         }
         if e.kind != Kind::File {
             return Taken::Alike;
@@ -2927,20 +2931,17 @@ mod tests {
         for all in [false, true] {
             let how = if all { RESCUE } else { WHOLE };
             let (code, said) = ended(|report| export(&img, &System, &[], &to.0, how, report));
-            assert_eq!(code, 0, "{said}");
-            assert_eq!(
-                list(&to),
-                [
-                    "there already: /d: left as it is; it is a file there, and a folder in the \
-                     image; what is in it, 1 in all, is left out too",
-                    "there already: /e: left as it is; it is a link there, and a folder in the \
-                     image; what is in it, 2 in all, is left out too",
-                    "there already: /f: left as it is; it is a folder there, and a file in the \
-                     image",
-                    "there already: /f2: left as it is; it is a file there, and a link in the \
-                     image",
-                ]
-            );
+            assert_eq!(code, 7, "{said}");
+            let left_out = [
+                "left out: /d: it is a file in the target, and a folder in the image; what is in \
+                 it, 1 in all, is left out too",
+                "left out: /e: it is a link in the target, and a folder in the image; what is in \
+                 it, 2 in all, is left out too",
+                "left out: /f: it is a folder in the target, and a file in the image",
+                "left out: /f2: it is a file in the target, and a link in the image",
+            ];
+            assert_eq!(list(&to), left_out);
+            assert_eq!(lines(&said)[..4], left_out);
             assert!(said.contains(
                 "\n  4 entries left out with all in them: something of another kind has their \
                  names in the target\n"

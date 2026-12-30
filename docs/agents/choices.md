@@ -22,6 +22,8 @@ Engineering choices agents made on their own, dated, newest first, one or two li
 - 2026-12-30: A file or link that is there already is said to be "not checked" in every later export too, by what the image says of it (its extents are
   looked up, no data is read), exit 6: "312 files that were there already could not be checked." It counts as there already. One known to be damaged by
   its metadata is "not read", with what has its name left alone, and not counted as there already. One damaged only in its data is not found so.
+- 2026-12-30: A folder that was there keeps its date if an export added nothing to it: a part that is removed again puts the date back that the folder
+  had before the part was made. What somebody else changes there in that time is not noticed, and a folder of another user's does not let us set a date.
 - 2026-12-30: What an export finds in the target under the name of an entry is that entry's from then on, so README and Readme are "the same name" in a second
   export too, and not both "there already". They are two files if the folder there spells both, whatever inode numbers it gives (FAT on a Mac gives
   all empty files one). Of a file with several names there, names that end alike in ASCII are taken for one if one has an accent as a mark of its own:

@@ -6,7 +6,7 @@ use crate::ending::Good;
 use crate::host;
 use crate::host::{
     Dirs, Host, Id, Spot, There, id_of, refused, refuses_name, set_link_time, set_mode, set_time,
-    single,
+    single, time_of,
 };
 use crate::lost::{Lost, saved_name};
 use crate::named::{Given, Names, Numbers, Spelled, folded, may_be_one};
@@ -181,6 +181,8 @@ struct Part {
     out: Box<dyn Out>,
     /// Its name tells what it is a part of, so it may stay when something is missing.
     tagged: bool,
+    /// When its folder changed last before it was made there.
+    before: Option<(i64, u32)>,
 }
 
 /// Why an entry was not exported whole.
@@ -903,7 +905,19 @@ impl<'a> Export<'a> {
             // the good file of an export before does no harm: @to is not made
             Placed::There(_) => self.part_file(e, &to, false).map_err(Failed::Host)?,
         };
-        self.in_pieces(e, &to, part, report)
+        let Spot { dir, name, .. } = &part.place.spot;
+        let (dir, name, before) = (dir.clone(), name.clone(), part.before);
+        let done = self.in_pieces(e, &to, part, report);
+        if done.is_err()
+            && let Some(before) = before
+            && let Err(why) = self.target.look(dir.as_fd(), &name)
+            && why.kind() == io::ErrorKind::NotFound
+        {
+            // nothing was added; a folder of somebody else's does not let us, and its date
+            // is then that of any program that makes a file there and removes it
+            let _ = set_time(&*dir, before);
+        }
+        done
     }
 
     /// The whole file @part gets the name @to, or another one if the target refuses that only
@@ -979,7 +993,9 @@ impl<'a> Export<'a> {
         &mut self,
         e: &'a Planned,
         to: &Spot,
-        Part { place, out, tagged }: Part,
+        Part {
+            place, out, tagged, ..
+        }: Part,
         report: &mut Report<'_>,
     ) -> Done<'a, Evidence> {
         let (size, at) = (e.inode.bi_size, &place.spot);
@@ -1171,7 +1187,13 @@ impl<'a> Export<'a> {
     /// image has. An error about the name if the target refuses its characters, and there is
     /// an @other one to try.
     fn part_file(&mut self, e: &Planned, to: &Spot, other: bool) -> io::Result<Part> {
-        let part = |(place, out), tagged| Part { place, out, tagged };
+        let before = time_of(&*to.dir).ok();
+        let part = |(place, out), tagged| Part {
+            place,
+            out,
+            tagged,
+            before,
+        };
         let why = match self.first_free(self.places(e, to)) {
             Ok(made) => return Ok(part(made, true)),
             Err(why) => why,
@@ -2911,6 +2933,47 @@ mod tests {
         assert_eq!(mode, 0o700);
         assert_ne!(time, 1);
         assert_eq!(attributes(&to, "d/new"), (0o755, 1));
+    }
+
+    #[test]
+    fn a_folder_that_was_there_keeps_its_time_if_nothing_is_added() {
+        let large = data(3 * PIECE);
+        let img = || {
+            TestTree::new()
+                .dir("d")
+                .file_bad("d/bad", &large, 512, &[20])
+                .file_cut("d/none", b"1", 0)
+                .file("d/good", b"1")
+                .dir("e")
+                .file_cut("e/f", b"1", 0)
+        };
+        let to = Scratch::new("folder-time");
+        let time = |path: &str| {
+            let m = to.0.join(path).symlink_metadata().unwrap();
+            (m.mtime(), m.mtime_nsec())
+        };
+        assert_eq!(exported(&img(), &to).0, 6);
+        let mine = (DATE as i64, 123_456_700);
+        let set = || {
+            for dir in ["d", "e"] {
+                set_time(File::open(to.0.join(dir)).unwrap(), (mine.0, 123_456_700)).unwrap();
+            }
+        };
+        set();
+        assert_eq!(exported(&img(), &to).0, 6);
+        assert_eq!([time("d"), time("e")], [mine; 2]);
+
+        // a file is added, before others are tried in vain or after
+        std::fs::remove_file(to.0.join("d/good")).unwrap();
+        set();
+        assert_eq!(exported(&img(), &to).0, 6);
+        assert!(time("d") > mine);
+        assert_eq!(time("e"), mine);
+        set();
+        assert_eq!(rescued(&img(), &to).0, 6);
+        assert!(to.holds().contains(&"d/bad.incomplete".to_owned()));
+        assert!(time("d") > mine);
+        assert_eq!(time("e"), mine);
     }
 
     #[test]

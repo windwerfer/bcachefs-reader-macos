@@ -68,6 +68,11 @@ pub fn id_of(file: impl AsFd) -> io::Result<Id> {
     Ok(id(&fstat(file)?))
 }
 
+/// The time of the last change of @file.
+pub fn time_of(file: impl AsFd) -> io::Result<(i64, u32)> {
+    Ok(there(&fstat(file)?).time)
+}
+
 /// @name, if it is one: what leads out of its directory is none.
 pub fn single(name: &[u8]) -> io::Result<&[u8]> {
     match name {

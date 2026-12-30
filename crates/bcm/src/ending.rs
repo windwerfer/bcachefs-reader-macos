@@ -40,8 +40,12 @@ pub struct Ending {
     pub folders: u64,
     /// What the target did not take, or not as it should.
     pub unwritten: u64,
-    /// Entries left out because the target does not take their names.
+    /// Entries left out because the target does not take their names, nor others for them.
     pub names: u64,
+    /// Files and links that have another name in the target.
+    pub renamed: u64,
+    /// And directories.
+    pub renamed_folders: u64,
     /// The name of the list of all that is not there, or why there is none.
     pub list: Option<Result<String, String>>,
     /// Where it stopped early.
@@ -128,6 +132,22 @@ impl Ending {
                 "of these is not in this folder from an export before",
                 "of these are not in this folder from an export before",
             );
+        }
+        for (n, one, many) in [
+            (
+                self.renamed,
+                "file has another name here than on the disk",
+                "files have another name here than on the disk",
+            ),
+            (
+                self.renamed_folders,
+                "folder has another name here than on the disk",
+                "folders have another name here than on the disk",
+            ),
+        ] {
+            if n != 0 {
+                text += &format!("\n  {}", count(n, one, many));
+            }
         }
         self.there(&mut text);
         if self.unsupported != 0 {
@@ -258,9 +278,9 @@ impl Ending {
             ),
             (
                 self.names,
-                "entry left out with all in it: the target does not take its name, or not twice",
-                "entries left out with all in them: the target does not take their names, or not \
-                 twice",
+                "entry left out with all in it: the target does not take its name, or its link",
+                "entries left out with all in them: the target does not take their names, or their \
+                 links",
             ),
         ]
     }
@@ -468,6 +488,28 @@ mod tests {
                  2 entries left out with all in them: {kind} their names in the target"
             )
         );
+    }
+
+    #[test]
+    fn what_has_another_name_is_counted_and_no_error() {
+        let end = |renamed, renamed_folders| {
+            let end = Ending {
+                good: copied(9),
+                renamed,
+                renamed_folders,
+                list: listed(),
+                ..Ending::default()
+            };
+            end.text(State::Healthy, "")
+        };
+        let said = |what: &str| {
+            format!("Export finished. 9 files copied.\n  {what}\n  (list: bcm-skipped.txt)")
+        };
+        let last = "another name here than on the disk";
+        assert_eq!(end(3, 0), said(&format!("3 files have {last}")));
+        let both = format!("1 file has {last}\n  1 folder has {last}");
+        assert_eq!(end(1, 1), said(&both));
+        assert_eq!(end(0, 2), said(&format!("2 folders have {last}")));
     }
 
     #[test]

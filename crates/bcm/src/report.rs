@@ -48,6 +48,9 @@ pub struct Report<'a> {
     unwritten: u64,
     /// Entries left out for their names.
     names: u64,
+    /// Files and links, and directories, that have another name in the target.
+    renamed: u64,
+    renamed_folders: u64,
     unsupported: u64,
     /// Files and links left out, as the target had one of their name, and those of them that
     /// have another size or date there.
@@ -62,20 +65,24 @@ pub struct Report<'a> {
 }
 
 /// What is named, in groups: first what was lost, then the files that nobody
-/// can check, and, which are no errors, what is not
+/// can check, and, which are no errors, what has another name in the target, what is not
 /// supported and what the target had already, first what differs from the image. The
 /// first ones get their room in MAX_KEPT from the later ones.
 #[derive(Default)]
 struct Kept {
-    groups: [Group; 5],
+    groups: [Group; 6],
     bytes: usize,
 }
 
 const LOST: usize = 0;
 const UNVERIFIED: usize = 1;
-const UNSUPPORTED: usize = 2;
-const DIFFERENT: usize = 3;
-const THERE: usize = 4;
+const RENAMED: usize = 2;
+const UNSUPPORTED: usize = 3;
+const DIFFERENT: usize = 4;
+const THERE: usize = 5;
+
+/// What stands before the old name and the new one.
+const NEW_NAME: &str = "other name";
 
 /// By what a name was taken in the target before this export.
 pub enum Taken {
@@ -143,16 +150,19 @@ impl Kept {
     fn text(&self, first: Option<&str>) -> String {
         let mut text = first.map_or(String::new(), |s| format!("{s}\n"));
         for e in self.entries() {
-            text += &format!("{}: {}: {}\n", e.what, e.path, e.why);
+            text += &match e.what {
+                NEW_NAME => format!("{NEW_NAME}: {} -> {}\n", e.path, e.why),
+                what => format!("{what}: {}: {}\n", e.path, e.why),
+            };
         }
-        let [lost, unverified, unsupported, different, there] =
+        let [lost, unverified, renamed, unsupported, different, there] =
             self.groups.each_ref().map(Group::left_out);
         let there = different + there;
-        let more = lost + unverified + unsupported + there;
+        let more = lost + unverified + renamed + unsupported + there;
         if more != 0 {
             text += &format!(
                 "... and {more} more ({lost} not read or not written, {unverified} not checked, \
-                 {unsupported} not supported, {there} there already): this list ends at {MAX_KEPT} bytes\n"
+                 {renamed} with another name, {unsupported} not supported, {there} there already): this list ends at {MAX_KEPT} bytes\n"
             );
         }
         text
@@ -186,6 +196,8 @@ impl<'a> Report<'a> {
             unchecked_folders: 0,
             unwritten: 0,
             names: 0,
+            renamed: 0,
+            renamed_folders: 0,
             unsupported: 0,
             there: 0,
             differ: 0,
@@ -255,6 +267,16 @@ impl<'a> Report<'a> {
     pub fn refused_name(&mut self, path: &str, why: impl Display) {
         self.names += 1;
         self.name("left out", self.names, path, why);
+    }
+
+    /// The entry @path of the image, a @folder or not, is @new in the target: no error. The end
+    /// says how many there are, and only the list names them.
+    pub fn renamed(&mut self, path: &str, new: &str, folder: bool) {
+        match folder {
+            true => self.renamed_folders += 1,
+            false => self.renamed += 1,
+        }
+        self.list(RENAMED, NEW_NAME, path, new);
     }
 
     /// @path of the image is of a kind that is not exported: no error. The end says how many
@@ -340,6 +362,8 @@ impl<'a> Report<'a> {
             folders: self.folders,
             unwritten: self.unwritten,
             names: self.names,
+            renamed: self.renamed,
+            renamed_folders: self.renamed_folders,
             list,
             stopped: stopped.map(shorten),
             damage: Vec::new(),
@@ -614,8 +638,8 @@ mod tests {
         assert!((190..200).contains(&listed), "{listed}");
         assert!(text.len() <= MAX_KEPT + 100);
         let last = format!(
-            "... and {0} more ({0} not read or not written, 0 not checked, 0 not \
-             supported, 0 there already): \
+            "... and {0} more ({0} not read or not written, 0 not checked, 0 with \
+             another name, 0 not supported, 0 there already): \
              this list ends at 16777216 bytes",
             300 - listed
         );
@@ -651,8 +675,8 @@ mod tests {
         );
         assert!(text.len() <= MAX_KEPT + 200);
         let last = format!(
-            "... and {0} more (0 not read or not written, 0 not checked, {0} not \
-             supported, 0 there already): \
+            "... and {0} more (0 not read or not written, 0 not checked, 0 with \
+             another name, {0} not supported, 0 there already): \
              this list ends at 16777216 bytes",
             301 - links
         );

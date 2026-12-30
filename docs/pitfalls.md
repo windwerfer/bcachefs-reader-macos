@@ -119,6 +119,10 @@ apple-oss-distributions.
   following links, and make links last. `host.rs` does both; make nothing on the host past it.
 - **A name's limit is not 255 bytes everywhere:** APFS took 200 times `é`, 400 bytes. A test that needs a name no system
   takes uses more than 255 characters.
+- **An inode number does not tell two empty files apart everywhere:** FAT has no place for one, and macOS's `msdosfs` may give all empty files the
+  same (from memory of its source, not tried). `one_name()` in `export.rs` asks for the names in the folder too.
+- **`lstat()` of a name that a disk cannot hold may say "not there"** instead of "illegal": only making something under it tells. `export` finds out when
+  it makes `NAME.incomplete`, before the file is read.
 - **How much space a hole takes is up to the file system:** a test of allocated blocks passed on Linux and failed on macOS 26
   on Apple Silicon. Test that the zeroes were not written, not what `st_blocks` says.
 - **A program may have only 256 files open by default,** so tests that hold many directories open can fail each other.

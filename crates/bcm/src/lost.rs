@@ -3,6 +3,7 @@
 
 use crate::doubt::{Evidence, Verdict};
 use bcm_core::error::Error;
+use bcm_core::newname::{MAX_NAME, Width, split_to_fit, text};
 
 /// What there is against a file.
 #[derive(Default)]
@@ -74,50 +75,33 @@ impl Lost {
     }
 }
 
-/// The longest name a host takes: in UTF-16 units on Windows, else in bytes.
-const MAX_NAME: usize = 255;
-
-/// An ending longer than this is none, if the name has to be shortened.
-const MAX_ENDING: usize = 32;
-
 /// The name for what is saved of a damaged file called @name; the @n-th to be tried. One
 /// that would be too long for this host is shortened before its ending.
-pub fn saved_name(name: &str, n: u32) -> String {
-    let width: fn(char) -> usize = if cfg!(windows) {
+pub fn saved_name(name: &[u8], n: u32) -> Vec<u8> {
+    let width: Width = if cfg!(windows) {
         char::len_utf16
     } else {
         char::len_utf8
     };
-    name_within(name, n, width)
+    let tag = tag(n);
+    match std::str::from_utf8(name) {
+        Err(_) if name.len() + tag.len() <= MAX_NAME => [name, tag.as_bytes()].concat(),
+        Err(_) => name_within(&text(name), &tag, width).into_bytes(),
+        Ok(name) => name_within(name, &tag, width).into_bytes(),
+    }
 }
 
-/// saved_name() on a host where a character takes @width of MAX_NAME.
-fn name_within(name: &str, n: u32, width: fn(char) -> usize) -> String {
-    let nth = if n == 1 {
-        String::new()
-    } else {
-        format!("-{n}")
-    };
-    let of = |stem: &str, ending: &str| format!("{stem}{ending}.incomplete{nth}");
-    let long = |s: &str| s.chars().map(width).sum::<usize>();
+fn tag(n: u32) -> String {
+    match n {
+        1 => ".incomplete".into(),
+        n => format!(".incomplete-{n}"),
+    }
+}
 
-    let dots = name.len() - name.trim_start_matches('.').len();
-    let ending = name[dots..].rfind('.').map(|at| dots + at);
-    let ending = ending.filter(|at| at + 1 < name.len());
-    let (mut stem, mut ending) = name.split_at(ending.unwrap_or(name.len()));
-    if long(&of(stem, ending)) <= MAX_NAME {
-        return of(stem, ending);
-    }
-    if long(ending) > MAX_ENDING {
-        (stem, ending) = (name, "");
-    }
-    let mut left = MAX_NAME - long(&of("", ending));
-    let end = stem.char_indices().find(|&(_, c)| {
-        let fits = left.checked_sub(width(c));
-        left = fits.unwrap_or(0);
-        fits.is_none()
-    });
-    of(&stem[..end.map_or(stem.len(), |(at, _)| at)], ending)
+/// @name with @tag, on a host where a character takes @width of MAX_NAME.
+fn name_within(name: &str, tag: &str, width: Width) -> String {
+    let (stem, ending) = split_to_fit(name, tag, width, MAX_NAME);
+    format!("{stem}{ending}{tag}")
 }
 
 #[cfg(test)]
@@ -126,13 +110,16 @@ mod tests {
 
     #[test]
     fn a_part_of_a_file_is_told_by_its_name() {
-        assert_eq!(saved_name("a.b", 1), "a.b.incomplete");
-        assert_eq!(saved_name("a.b", 2), "a.b.incomplete-2");
+        assert_eq!(saved_name(b"a.b", 1), b"a.b.incomplete");
+        assert_eq!(saved_name(b"a.b", 2), b"a.b.incomplete-2");
+        assert_eq!(saved_name(b"a\xff", 1), b"a\xff.incomplete");
+        let long = [&[b'x'; 250][..], b"\xff"].concat();
+        assert_eq!(saved_name(&long, 1), saved_name(&[b'x'; 251], 1));
     }
 
     #[test]
     fn a_name_too_long_with_what_is_added_is_cut_before_its_ending() {
-        let part = |name: &str, n| name_within(name, n, char::len_utf8);
+        let part = |name: &str, n| name_within(name, &tag(n), char::len_utf8);
         let name = format!("{}.jpg", "x".repeat(251));
         let x = |n| "x".repeat(n);
         assert_eq!(part(&name, 1), format!("{}.jpg.incomplete", x(240)));
@@ -156,11 +143,11 @@ mod tests {
                 (char::len_utf8 as fn(char) -> usize, by_bytes),
                 (char::len_utf16, by_units),
             ] {
-                assert_eq!(name_within(&name, 1, width), cut(want));
+                assert_eq!(name_within(&name, &tag(1), width), cut(want));
             }
         }
         let units = "\u{1f600}".repeat(127);
-        let got = name_within(&units, 1, char::len_utf16);
+        let got = name_within(&units, &tag(1), char::len_utf16);
         assert_eq!(got, format!("{}.incomplete", "\u{1f600}".repeat(122)));
     }
 }

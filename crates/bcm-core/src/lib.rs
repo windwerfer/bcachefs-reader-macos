@@ -9,6 +9,7 @@ pub mod cli;
 pub mod error;
 pub mod listing;
 pub mod names;
+pub mod newname;
 pub mod rpc;
 pub mod sockets;
 pub mod sparse;

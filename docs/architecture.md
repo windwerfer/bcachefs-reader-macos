@@ -19,7 +19,8 @@ front ends (command line, later the mount)  ->  fs/ (engine)  ->  crate::os  -> 
   `scripts/import-reader.sh --name NAME` renames the program.
 - **`crates/bcm/src/host.rs`** makes every change `export` makes on the host: by a single name in an open directory, never
   through a link and never over something that is there. It has nothing that only a Mac has, so Linux tests it.
-  `export.rs` decides what is written; links come last, then the directories' modes and times.
+  `export.rs` decides what is written; links come last, then the directories' modes and times. A name that the target refuses gets
+  the next form of `bcm-core/src/newname.rs`; `named.rs` holds which names were given and what is there, so that a second export finds them.
 - The Linux build of the same engine is the reference: same image, same result.
 
 ## The OS layer, module by module

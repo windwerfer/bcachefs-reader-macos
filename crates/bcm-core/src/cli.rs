@@ -63,9 +63,13 @@ they are, wherever they lead, and never followed. Each name of a file with sever
 hard links becomes a file of its own. Pipes, sockets and devices are left out and
 counted, and the list names them. Extended attributes are not copied, and nothing says
 which files had some.
-A name that dir's disk does not take, or takes for the same as one before it (README
-and Readme on most Macs), is left out, a directory with all in it. It is named, never
-changed, and the rest is exported: exit code 7.
+A name that dir's disk does not take is changed as little as possible: a character that
+it cannot hold becomes a lookalike, a byte that is no character `_`, and what is too long
+is cut. Of names that are one there (README and Readme on most Macs) the first stays, the
+others get a number: `Readme (2)`. The end says how many there are, the list has the old
+and the new name of each, and the same export again finds them; the exit code is 0.
+Symlinks still lead to the old names. Only a name that leads elsewhere, such as `..`, is
+left out, with all in it, and a symlink to a path too long for dir's disk: exit code 7.
 
 An experiment: mount shows the image at folder, an empty one of yours, through
 macOS's own NFS client. No other user gets in. A damaged file gives an input/output
@@ -86,7 +90,7 @@ if one is missing a note says so, as the others can be an old state. Paths insid
 are /-separated; write a byte as \\xHH and a backslash as \\\\.
 Exit codes: 0 ok, 2 usage, 3 host I/O, 4 image refused, 5 not found, 6 read error,
 or the image is damaged (stderr says so), 7 export left out a
-name that the target does not take, or mount a symlink, 8 more files and folders than bcm
+name that can be none or a symlink, or mount a symlink, 8 more files and folders than bcm
 holds in memory (some millions): export or list the directories one at a time.
 If several apply: that of the error that ended the command early; else 3, a file that
 could not be written; else 6; else 7.";

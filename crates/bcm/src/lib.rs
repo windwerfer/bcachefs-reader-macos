@@ -14,6 +14,7 @@ mod host;
 mod journal;
 mod lost;
 mod mount;
+mod named;
 mod nfs;
 mod origin;
 mod out;

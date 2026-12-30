@@ -2,6 +2,16 @@
 
 Engineering choices agents made on their own, dated, newest first, one or two lines with the reason.
 
+- 2026-12-30: A name is changed only after the target refused it, in steps: `_` for bytes that are no character, then lookalikes for `<>:"/\|?*`, control
+  characters and a dot or space at the end (as `winbcachefs`); what is too long is cut to 255 UTF-16 units, then 255 bytes, then 143 (encrypted folders of
+  some network disks), before its ending. A number is written as there: `Readme (2).txt`, not Finder's `Readme 2.txt`. Changed names alone: exit 0.
+- 2026-12-30: A later export tries the same names in the same order. What it finds is its own if it is spelled so and has the size and date of the image (a link:
+  its target); else the next number is tried. What is spelled like another entry of the image is that one's: so `Readme`, copied while `README` was damaged,
+  is not taken for `README` later. This replaces what 2026-12-25 and an entry below say of names left out, and "the same name".
+- 2026-12-30: The list has `other name: /OLD PATH -> NEW PATH` for each file, link and folder that is there under another name, in every export; what is in
+  a renamed folder has no line of its own. `--rescue` alone names only the folders in which it saved something; a part is named by its own line.
+- 2026-12-30: A part of a file whose name is not UTF-8 is called as the file is, with `.incomplete`, no longer escaped: so a target that refuses such names says it
+  before the file is read.
 - 2026-12-30: Without an output limit `export` steps over whatever has no data or cannot be read, by extent, as `winbcachefs` does (`blind_to()`,
   `data_from()`): one extent can claim 2 TiB. What a rescue cannot read is a hole. `cat` writes the zeroes of a hole, as on Linux, however many.
 - 2026-12-30: A full target ends an export only if a file without holes finds it full. One with holes is "not written" alone, exit 3, and the rest is

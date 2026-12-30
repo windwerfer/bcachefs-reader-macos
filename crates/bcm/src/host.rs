@@ -5,11 +5,12 @@
 
 use crate::out::Out;
 use bcm_core::listing::Kind;
+use bcm_core::newname::Refused;
 use bcm_core::sparse::SparseFile;
 use rustix::fs::{
-    AtFlags, FileType, Mode, OFlags, RenameFlags, Stat, Timespec, Timestamps, UTIME_OMIT, fchmod,
-    fstat, fsync, futimens, linkat, mkdirat, openat, renameat, renameat_with, statat, symlinkat,
-    unlinkat, utimensat,
+    AtFlags, Dir, FileType, Mode, OFlags, RenameFlags, Stat, Timespec, Timestamps, UTIME_OMIT,
+    fchmod, fstat, fsync, futimens, linkat, mkdirat, openat, readlinkat, renameat, renameat_with,
+    statat, symlinkat, unlinkat, utimensat,
 };
 use rustix::io::Errno;
 use std::fs::File;
@@ -68,7 +69,7 @@ pub fn id_of(file: impl AsFd) -> io::Result<Id> {
 }
 
 /// @name, if it is one: what leads out of its directory is none.
-fn single(name: &[u8]) -> io::Result<&[u8]> {
+pub fn single(name: &[u8]) -> io::Result<&[u8]> {
     match name {
         b"" | b"." | b".." => Err(Errno::INVAL.into()),
         n if n.contains(&b'/') || n.contains(&0) => Err(Errno::INVAL.into()),
@@ -144,6 +145,24 @@ pub trait Host {
     fn id(&self, at: BorrowedFd<'_>, name: &[u8]) -> io::Result<Id> {
         Ok(self.look(at, name)?.id)
     }
+
+    /// Where the link @name leads.
+    fn leads_to(&self, at: BorrowedFd<'_>, name: &[u8]) -> io::Result<Vec<u8>> {
+        Ok(readlinkat(at, single(name)?, Vec::new())?.into_bytes())
+    }
+
+    /// The names in @at as they are spelled there, each with its inode.
+    fn names(&self, at: BorrowedFd<'_>) -> io::Result<Vec<(Vec<u8>, u64)>> {
+        let mut names = Vec::new();
+        for e in Dir::read_from(at)? {
+            let e = e?;
+            let name = e.file_name().to_bytes();
+            if single(name).is_ok() {
+                names.push((name.to_vec(), e.ino()));
+            }
+        }
+        Ok(names)
+    }
 }
 
 /// Host::rename() where the file system does not have it. A second name for the file
@@ -168,11 +187,18 @@ pub struct System;
 
 impl Host for System {}
 
-/// Whether @e, from a call that makes something new, is about its name: nothing
-/// else in those calls differs from one entry to the next.
+/// What of a name @e is about, if it is from a call that makes something new: nothing
+/// else in those calls differs from one entry to the next, but the path of a link.
+pub fn refused(e: &io::Error) -> Option<Refused> {
+    match Errno::from_io_error(e)? {
+        Errno::ILSEQ | Errno::INVAL => Some(Refused::Characters),
+        Errno::NAMETOOLONG => Some(Refused::Length),
+        _ => None,
+    }
+}
+
 pub fn refuses_name(e: &io::Error) -> bool {
-    let name = [Errno::ILSEQ, Errno::INVAL, Errno::NAMETOOLONG];
-    Errno::from_io_error(e).is_some_and(|e| name.contains(&e))
+    refused(e).is_some()
 }
 
 /// The bits of @mode for reading, writing and running. Never those that give a

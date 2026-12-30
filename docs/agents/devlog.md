@@ -128,3 +128,5 @@ One short entry per finished piece of work, append-only, oldest first.
   the stand-in only; bundles made before need their answers recorded again, as each row now takes one run more.
 - 2026-12-30, goal 3: pipes, sockets and devices are a number on the screen and names in the list, as decided: before, up to 100 were named on the screen, and
   without another loss there was no list. `check.py` expects it. Unit tests on Linux, `test-check.sh` with the stand-in.
+- 2026-12-30, goal 3: `bcm export` leaves no file out for its name: lookalikes, a number or a cut, listed as old and new, and found again by the next export
+  and by `--rescue`. Unit tests with stand-ins on Linux; `check.py` and the kit expect it on a Mac, tried with their stand-ins only; no Mac, FAT or exFAT yet.

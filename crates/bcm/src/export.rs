@@ -5,9 +5,11 @@ use crate::doubt::Evidence;
 use crate::ending::Good;
 use crate::host;
 use crate::host::{
-    Dirs, Host, Id, Spot, There, id_of, refuses_name, set_link_time, set_mode, set_time,
+    Dirs, Host, Id, Spot, There, id_of, refused, refuses_name, set_link_time, set_mode, set_time,
+    single,
 };
 use crate::lost::{Lost, saved_name};
+use crate::named::{Given, Names, Numbers, Spelled, folded};
 use crate::out::{Out, gone, has_no_room, is_full, removed, written};
 use crate::plan::{Plan, Planned, TOP};
 use crate::report::{Report, Taken};
@@ -17,11 +19,12 @@ use crate::walk::{
 };
 use bcm_core::error::{Class, Error, Result};
 use bcm_core::listing::{Kind, join};
-use bcm_core::names::{escape, shorten};
+use bcm_core::names::escape;
+use bcm_core::newname::{Form, Refused};
+use rustix::io::Errno;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
-use std::fs::File;
 use std::io;
 use std::os::fd::AsFd;
 use std::os::unix::ffi::OsStrExt;
@@ -45,9 +48,8 @@ impl How {
     }
 }
 
-/// The tree below @path, into @dir. A name that the target does not take, or
-/// holds for the same as one before it, is left out alone, with all below it, and
-/// said. A file or link whose name something had before is left out too, and counted;
+/// The tree below @path, into @dir. An entry whose name the target does not take, or
+/// holds for the same as one before it, gets another one, and that is said. A file or link whose name something had before is left out too, and counted;
 /// a folder that was there is filled. Special files are left out, and each one is said. What cannot be read is
 /// noted in @report, and the rest is exported; at
 /// the end all that is not there, or not whole, goes to a list.
@@ -82,6 +84,8 @@ pub fn export(
         open,
         plan: &plan,
         names: RefCell::default(),
+        spelled: RefCell::default(),
+        given: Given::default(),
         doubted: doubted_above(img, path, report),
         folders: HashMap::new(),
         ours: HashMap::new(),
@@ -142,12 +146,6 @@ fn doubted_above(img: &dyn Tree, path: &[Vec<u8>], report: &mut Report<'_>) -> H
 const DOUBTFUL_NAMES: &str =
     "what the image says of the names in it is damaged: some may be missing";
 
-/// @name with small letters: near enough to how a Mac compares names to choose one
-/// that no entry of the image will want.
-fn folded(name: &[u8]) -> String {
-    String::from_utf8_lossy(name).to_lowercase()
-}
-
 /// Whether every other file would meet @e too.
 fn ends_the_export(e: &io::Error) -> bool {
     is_full(e) || e.kind() == io::ErrorKind::ReadOnlyFilesystem
@@ -191,7 +189,7 @@ enum Failed<'a> {
     Bad(bool, String),
     /// The host does not take it.
     Host(io::Error),
-    /// The host does not take its name, or has it already for another entry: why.
+    /// The host takes neither its name nor another one for it: why.
     Name(String),
     /// Something that is not of this export has its name in the target.
     There(Taken),
@@ -208,6 +206,26 @@ enum Failed<'a> {
     /// A directory above it was left out, and that is said.
     Above,
 }
+
+/// What became of the attempt to make something under a name.
+enum Placed<T> {
+    Made(T),
+    /// It is there already.
+    There(There),
+}
+
+/// Whose a name in the target is.
+enum Whose {
+    Nobodys,
+    /// That of the entry in question, which has it from an export before, or as something
+    /// was there under its own name.
+    Its(There),
+    Anothers,
+}
+
+/// What makes an entry at a place in the target. It is told whether there is another name to
+/// try if the target refuses the characters of this one.
+type Make<'m, 'a, T> = dyn FnMut(&mut Export<'a>, &Spot, bool) -> io::Result<T> + 'm;
 
 type Done<'a, T> = std::result::Result<T, Failed<'a>>;
 
@@ -229,9 +247,11 @@ struct Export<'a> {
     how: How,
     open: Dirs,
     plan: &'a Plan,
-    /// Every name that the image has in the directory last asked for, folded(),
-    /// exported or not.
-    names: RefCell<Option<(usize, Rc<HashSet<String>>)>>,
+    /// Every name that the image has in the directory last asked for.
+    names: RefCell<Option<(usize, Rc<Names>)>>,
+    /// Every name that the target has in the directory last asked for.
+    spelled: RefCell<Option<(usize, Spelled)>>,
+    given: Given,
     /// The directories whose names cannot be trusted, and all below them; these and
     /// those that follow by their numbers in the plan.
     doubted: HashSet<usize>,
@@ -269,7 +289,31 @@ impl<'a> Export<'a> {
                 Ok(())
             }
         };
+        self.tell_names(e, &done, report);
         done.or_else(|why| self.failed(e, why, report))
+    }
+
+    /// The new names of @e and of the directories above it said, if they were not yet and
+    /// @done left something there.
+    fn tell_names(&mut self, e: &Planned, done: &Done<'_, ()>, report: &mut Report<'_>) {
+        if self.given.none() || self.folder(e.above) != Folder::There {
+            return;
+        }
+        let mut nth = match (done, e.kind) {
+            (Ok(()), Kind::Dir) if self.how.good() => e.nth,
+            (Ok(()), Kind::File | Kind::Symlink) | (Err(Failed::There(_)), _) => e.nth,
+            // what is said of a part has its name
+            (Err(Failed::Bad(true, _)), _) => e.above,
+            _ => return,
+        };
+        while nth != TOP {
+            if self.given.name(nth).is_some() && self.given.first_told(nth) {
+                let e = self.plan.get(nth);
+                let new = escape(&self.place_of(nth));
+                report.renamed(&self.shown(e), &new, e.kind == Kind::Dir);
+            }
+            nth = self.plan.get(nth).above;
+        }
     }
 
     /// What was @found of @e, which is not known to be damaged, said if there is anything to say.
@@ -315,7 +359,7 @@ impl<'a> Export<'a> {
                 ),
             ),
             Failed::Host(why) => {
-                let mut said = host(host_shown(&self.path(&self.plan.path(e.nth))), &why);
+                let mut said = host(host_shown(&self.path(&self.place_of(e.nth))), &why);
                 if ends_the_export(&why) {
                     return Err(said);
                 }
@@ -351,9 +395,10 @@ impl<'a> Export<'a> {
         self.dir.join(OsStr::from_bytes(path))
     }
 
-    /// Where @e is to be made: the directory it is in is there.
-    fn spot(&mut self, e: &Planned) -> io::Result<Spot> {
-        self.spot_in(&self.plan.path(e.above), &e.name)
+    /// The path of the entry @nth in the target, from the top.
+    fn place_of(&self, nth: usize) -> Vec<u8> {
+        self.plan
+            .path_by(nth, |e| self.given.name(e.nth).unwrap_or(&e.name))
     }
 
     /// Where @name is to be made in the directory at @above.
@@ -375,24 +420,199 @@ impl<'a> Export<'a> {
         }
     }
 
-    /// Why @e could not be made at @spot, if the call for that gave @why.
-    fn refused(&mut self, e: &'a Planned, spot: &Spot, why: io::Error) -> Failed<'a> {
-        if refuses_name(&why) {
-            return Failed::Name(format!("the target does not take this name: {why}"));
+    /// @make done for @e under its own name, or under another one if the target does not
+    /// take that, or holds it for that of something else. The order in which names are tried
+    /// comes from the image alone, and what is there is told by its spelling, size and date:
+    /// so each export comes to the same names, also after one that was interrupted.
+    fn placed<T>(
+        &mut self,
+        e: &'a Planned,
+        make: &mut Make<'_, 'a, T>,
+    ) -> Done<'a, (Spot, Placed<T>)> {
+        let or_the_link = match e.kind {
+            Kind::Symlink => format!(", or not a link to a path of {} bytes", e.inode.bi_size),
+            _ => String::new(),
+        };
+        let refuse = |why| {
+            Failed::Name(format!(
+                "the target does not take this name{or_the_link}: {why}"
+            ))
+        };
+        // it leads elsewhere, which is damage: not to be mended
+        single(&e.name).map_err(refuse)?;
+        let mut numbers = Numbers::new(Form::AS_IT_IS);
+        loop {
+            let (form, n) = (numbers.form, numbers.n);
+            let name = form.of(&e.name, n);
+            let new = name != e.name;
+            if new
+                && (self.names_in(e.above).may_be(&name)
+                    || self.given.to_another(e.above, &name, e.nth))
+            {
+                numbers.go_on(&mut self.given, e.above, &e.name, true);
+                continue;
+            }
+            let above = self.place_of(e.above);
+            let spot = self.spot_in(&above, &name).map_err(Failed::Host)?;
+            let after = |why| form.after(&e.name, n, why);
+            let mut whose = self.whose(e, &spot, new);
+            if let Ok(Whose::Nobodys) = whose {
+                whose = match make(self, &spot, after(Refused::Characters).is_some()) {
+                    Ok(made) => {
+                        self.give(e, &name);
+                        return Ok((spot, Placed::Made(made)));
+                    }
+                    Err(why) if why.kind() == io::ErrorKind::AlreadyExists => {
+                        match self.whose(e, &spot, new) {
+                            Ok(Whose::Nobodys) => Err(why),
+                            whose => whose,
+                        }
+                    }
+                    Err(why) => Err(why),
+                };
+            }
+            match whose {
+                Ok(Whose::Its(there)) => {
+                    self.give(e, &name);
+                    return Ok((spot, Placed::There(there)));
+                }
+                Ok(_) => numbers.go_on(&mut self.given, e.above, &e.name, false),
+                Err(why) => match refused(&why) {
+                    Some(what) => numbers = Numbers::new(after(what).ok_or_else(|| refuse(why))?),
+                    None => return Err(Failed::Host(why)),
+                },
+            }
         }
-        if why.kind() == io::ErrorKind::AlreadyExists
-            && let Ok(there) = self.look(spot)
-        {
-            return self.taken(e, &there);
-        }
-        Failed::Host(why)
     }
 
-    /// Why @e cannot have its name, which @there has.
-    fn taken(&mut self, e: &'a Planned, there: &There) -> Failed<'a> {
-        match self.enter(e, there) {
-            Ok(()) => Failed::There(self.compared(e, there)),
-            Err(same_name) => same_name,
+    /// @e has @name in the target.
+    fn give(&mut self, e: &Planned, name: &[u8]) {
+        if name != e.name {
+            self.given.give(e.above, name, e.nth);
+        }
+    }
+
+    /// What an export before, or somebody else, left under the name of @e or under the one
+    /// that it gets. An error if that cannot be known.
+    fn find(&mut self, e: &'a Planned) -> Done<'a, Option<There>> {
+        // else what follows would take it for a name that is only not there
+        single(&e.name)
+            .map_err(|why| Failed::Name(format!("the target does not take this name: {why}")))?;
+        let mut free = None;
+        let found = self.placed(e, &mut |export, spot, _| -> io::Result<()> {
+            match export.look(spot) {
+                Err(why) if why.kind() == io::ErrorKind::NotFound => {}
+                Err(why) => return Err(why),
+                Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
+            }
+            // a system that refuses a name can also say that it is not there
+            free.get_or_insert_with(|| spot.name.clone());
+            Err(Errno::ILSEQ.into())
+        });
+        match found {
+            Ok((_, Placed::There(there))) => Ok(Some(there)),
+            Ok(_) | Err(Failed::Name(_)) => {
+                if let Some(name) = free {
+                    self.give(e, &name);
+                }
+                Ok(None)
+            }
+            Err(why) => Err(why),
+        }
+    }
+
+    /// Whose the name @spot is, tried for @e, which has a @new one there or its own.
+    fn whose(&mut self, e: &Planned, spot: &Spot, new: bool) -> io::Result<Whose> {
+        let there = match self.look(spot) {
+            Ok(there) => there,
+            Err(why) if refuses_name(&why) => return Err(why),
+            // what else is wrong, its use says
+            Err(_) => return Ok(Whose::Nobodys),
+        };
+        let first = self.ours.get(&there.id).copied();
+        if first.is_some_and(|first| first != e.nth && self.one_name(first, e, spot, &there))
+            || self.is_spelled_for_another(e, spot, &there, new)
+            || new && !self.same(e, spot, &there)
+        {
+            return Ok(Whose::Anothers);
+        }
+        self.ours.entry(there.id).or_insert(e.nth);
+        Ok(Whose::Its(there))
+    }
+
+    /// Whether @there, which the entry @first has, is also at @spot because the names of the
+    /// two are one in the target.
+    fn one_name(&self, first: usize, e: &Planned, spot: &Spot, there: &There) -> bool {
+        if self.plan.get(first).above != e.above {
+            return false;
+        }
+        // an export gives each file one name, but what was there before can have several,
+        // and some file systems tell no empty file from another
+        let empty = there.kind == Some(Kind::File) && there.size == 0;
+        if !(there.linked || empty) || self.spelled(e.above, spot, |s| s.of(there).len() < 2) {
+            return true;
+        }
+        let first = self.place_of(first);
+        let first = first.rsplit(|&b| b == b'/').next().unwrap_or_default();
+        folded(first) == folded(&spot.name)
+    }
+
+    /// Whether @there, found at @spot for @e, has a name there that another entry has in the
+    /// image, or a new one that only another can have been given.
+    fn is_spelled_for_another(&self, e: &Planned, spot: &Spot, there: &There, new: bool) -> bool {
+        let same = |name: &Vec<u8>| folded(name) == folded(&spot.name);
+        self.spelled(e.above, spot, |spelled| {
+            if spelled.has(&spot.name) {
+                return false;
+            }
+            let mut real = spelled.of(there).iter();
+            match new {
+                true => real.any(same),
+                // HFS+ and FAT can change how a letter is made up, but not its case
+                false => real.any(|name| {
+                    self.names_in(e.above).has(name) && (same(name) || !self.same(e, spot, there))
+                }),
+            }
+        })
+    }
+
+    /// Whether @there, at @spot, can be what an export made of @e.
+    fn same(&self, e: &Planned, spot: &Spot, there: &There) -> bool {
+        if there.kind != Some(e.kind) {
+            return false;
+        }
+        match e.kind {
+            Kind::File => {
+                let date = self.img.time(e.inode.bi_mtime);
+                there.size == e.inode.bi_size && one_date(there.time, date)
+            }
+            Kind::Symlink => {
+                let to = self.img.readlink(e.inum, &e.inode).ok();
+                let there = self.target.leads_to(spot.dir.as_fd(), &spot.name).ok();
+                to.is_some() && to == there
+            }
+            _ => true,
+        }
+    }
+
+    /// What @ask says of the names in the target in the directory @dir, that of @spot.
+    fn spelled<T>(&self, dir: usize, spot: &Spot, ask: impl FnOnce(&Spelled) -> T) -> T {
+        let mut last = self.spelled.borrow_mut();
+        let names = match last.take() {
+            Some((of, names)) if of == dir => names,
+            _ => Spelled::new(self.target, spot.dir.as_fd()),
+        };
+        ask(&last.insert((dir, names)).1)
+    }
+
+    /// @e was made at @spot, with this @id. What had that before is gone: some file systems
+    /// use one again.
+    fn mine(&mut self, e: &Planned, spot: &Spot, id: Id) {
+        self.ours.insert(id, e.nth);
+        if let Some((dir, names)) = self.spelled.get_mut()
+            && *dir == e.above
+        {
+            names.add(&spot.name, id.1);
         }
     }
 
@@ -430,22 +650,6 @@ impl<'a> Export<'a> {
         self.target.look(spot.dir.as_fd(), &spot.name)
     }
 
-    /// An error if there is something at @to, where @e is to be made, or if its name can
-    /// be none.
-    fn free(&mut self, e: &'a Planned, to: &Spot) -> Done<'a, ()> {
-        match self.look(to) {
-            Ok(there) => Err(self.taken(e, &there)),
-            Err(why) if refuses_name(&why) => Err(self.refused(e, to, why)),
-            // what else is wrong, its use says
-            Err(_) => Ok(()),
-        }
-    }
-
-    fn same_name(&self, first: usize) -> Failed<'a> {
-        let first = shorten(self.shown(self.plan.get(first)));
-        Failed::Name(format!("in the target this is the same name as {first}"))
-    }
-
     /// The directory @e made, or the one that is there taken for it. If only what a file needs is made, it is looked for:
     /// an export before can have made it.
     fn directory(&mut self, e: &'a Planned) -> Done<'a, ()> {
@@ -460,72 +664,42 @@ impl<'a> Export<'a> {
     }
 
     fn look_for(&mut self, e: &'a Planned) -> Done<'a, Folder> {
-        let spot = self.spot(e).map_err(Failed::Host)?;
-        match self.look(&spot) {
-            Ok(there) => self.enter(e, &there).map(|()| Folder::There),
-            Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(Folder::Absent),
-            Err(why) => Err(self.refused(e, &spot, why)),
-        }
+        Ok(match self.find(e)? {
+            Some(_) => Folder::There,
+            None => Folder::Absent,
+        })
     }
 
     /// What to say of the file or link @e, not known to be damaged, where only the others
-    /// are saved: an export before gave it, unless the target does not take its name, or
-    /// has it already for another entry.
+    /// are saved: an export before gave it, unless it could have no name.
     fn not_damaged(&mut self, e: &'a Planned) -> Failed<'a> {
         if self.folder(e.above) != Folder::There {
             return Failed::LeftOut(false);
         }
-        let Ok(spot) = self.spot(e) else {
-            return Failed::LeftOut(false);
-        };
-        match self.look(&spot) {
-            Ok(there) => match self.enter(e, &there) {
-                Ok(()) => Failed::LeftOut(true),
-                Err(why) => why,
-            },
-            Err(why) if refuses_name(&why) => self.refused(e, &spot, why),
+        match self.find(e) {
+            Ok(there) => Failed::LeftOut(there.is_some()),
+            Err(Failed::Name(why)) => Failed::Name(why),
             Err(_) => Failed::LeftOut(false),
         }
     }
 
-    /// What is @there has the name of @e, unless it has that of an entry before: then the
-    /// two names are one in the target.
-    fn enter(&mut self, e: &'a Planned, there: &There) -> Done<'a, ()> {
-        let Some(&nth) = self.ours.get(&there.id) else {
-            self.ours.insert(there.id, e.nth);
-            return Ok(());
-        };
-        // an export gives each file one name, but what was there before can have several
-        let first = self.plan.get(nth);
-        let one_name = first.above == e.above && folded(&first.name) == folded(&e.name);
-        match there.linked && !one_name {
-            true => Ok(()),
-            false => Err(self.same_name(nth)),
-        }
-    }
-
     fn make(&mut self, e: &'a Planned) -> Done<'a, ()> {
-        let spot = self.spot(e).map_err(Failed::Host)?;
-        let new = match self.target.make_dir(spot.dir.as_fd(), &spot.name) {
-            Ok(()) => true,
-            Err(why) if why.kind() == io::ErrorKind::AlreadyExists => false,
-            Err(why) => return Err(self.refused(e, &spot, why)),
-        };
-        if new {
-            self.made.push(e.nth);
-        }
-        let there = self.look(&spot).map_err(Failed::Host)?;
-        if new {
-            // whatever had this id before is gone: some file systems use one again
-            self.ours.insert(there.id, e.nth);
-            return Ok(());
-        }
-        self.enter(e, &there)?;
-        match there.kind == Some(Kind::Dir) {
-            true => Ok(()),
+        let (spot, placed) = self.placed(e, &mut |export, spot, _| {
+            export.target.make_dir(spot.dir.as_fd(), &spot.name)
+        })?;
+        match placed {
+            Placed::Made(()) => {
+                self.made.push(e.nth);
+                let there = self.look(&spot).map_err(Failed::Host)?;
+                self.mine(e, &spot, there.id);
+                Ok(())
+            }
+            Placed::There(there) if there.kind == Some(Kind::Dir) => Ok(()),
             // a damaged file below it is not to be left out without a word
-            false if !self.how.good() => Err(Failed::Host(io::ErrorKind::NotADirectory.into())),
-            false => Err(Failed::There(self.compared(e, &there))),
+            Placed::There(_) if !self.how.good() => {
+                Err(Failed::Host(io::ErrorKind::NotADirectory.into()))
+            }
+            Placed::There(there) => Err(Failed::There(self.compared(e, &there))),
         }
     }
 
@@ -564,7 +738,7 @@ impl<'a> Export<'a> {
             if e.entry.verdict().is_some() {
                 continue;
             }
-            match self.open.open(self.target, &self.plan.path(nth)) {
+            match self.open.open(self.target, &self.place_of(nth)) {
                 Ok(dir) => self.attributes(e, &*dir, report),
                 Err(why) => self.no_attribute(e, "mode and time", &why, report),
             }
@@ -605,14 +779,13 @@ impl<'a> Export<'a> {
         if !self.how.good() {
             return Err(self.not_damaged(e));
         }
-        let spot = self.spot(e).map_err(Failed::Host)?;
-        match self.target.link(&to, spot.dir.as_fd(), &spot.name) {
-            Err(why) if refuses_name(&why) => Err(Failed::Name(format!(
-                "the target does not take this name, or not a link to a path of {} bytes: {why}",
-                to.len()
-            ))),
-            Err(why) => Err(self.refused(e, &spot, why)),
-            Ok(()) => {
+        let placed = self.placed(e, &mut |export, spot, _| {
+            export.target.link(&to, spot.dir.as_fd(), &spot.name)
+        });
+        match placed {
+            Err(why) => Err(why),
+            Ok((_, Placed::There(there))) => Err(Failed::There(self.compared(e, &there))),
+            Ok((spot, Placed::Made(()))) => {
                 self.files.links += 1;
                 self.link_made(e, &spot, report);
                 self.note(e, lost.evidence, report);
@@ -624,7 +797,7 @@ impl<'a> Export<'a> {
     fn link_made(&mut self, e: &'a Planned, spot: &Spot, report: &mut Report<'_>) {
         let dir = spot.dir.as_fd();
         if let Ok(id) = self.target.id(dir, &spot.name) {
-            self.ours.insert(id, e.nth);
+            self.mine(e, spot, id);
         }
         let time = self.img.time(e.inode.bi_mtime);
         if let Err(why) = set_link_time(dir, &spot.name, time) {
@@ -688,17 +861,63 @@ impl<'a> Export<'a> {
             }
             self.need(e.above)?;
         }
-        let to = self.spot(e).map_err(Failed::Host)?;
-        let part = self.part_file(e, &to)?;
+        // before all of @e is read for nothing
+        let (to, placed) = self.placed(e, &mut |export, spot, other| {
+            export.part_file(e, spot, other)
+        })?;
+        let part = match placed {
+            Placed::Made(part) => part,
+            Placed::There(there) if self.how.good() => {
+                return Err(Failed::There(self.compared(e, &there)));
+            }
+            // the good file of an export before does no harm: @to is not made
+            Placed::There(_) => self.part_file(e, &to, false).map_err(Failed::Host)?,
+        };
         self.in_pieces(e, &to, part, report)
     }
 
-    /// @f, all of it written, is what is made of @e.
-    fn file_made(&mut self, e: &'a Planned, f: &File, report: &mut Report<'_>) {
-        if let Ok(id) = id_of(f) {
-            self.ours.insert(id, e.nth);
+    /// The whole file @part gets the name @to, or another one if the target refuses that only
+    /// now.
+    fn name_whole(
+        &mut self,
+        e: &'a Planned,
+        part: &Spot,
+        to: &Spot,
+        id: Option<Id>,
+    ) -> Done<'a, ()> {
+        let rename =
+            |export: &Self, to: &Spot| export.target.rename(to.dir.as_fd(), &part.name, &to.name);
+        let unnamed = |why| Failed::Unnamed(why, part.path.clone());
+        let again;
+        let to = match rename(self, to) {
+            Ok(()) => to,
+            Err(why) if refuses_name(&why) || to.name == FINDERS => {
+                let placed = self.placed(e, &mut |export, to, _| rename(export, to));
+                match placed {
+                    Ok((spot, Placed::Made(()))) => {
+                        again = spot;
+                        &again
+                    }
+                    Ok((_, Placed::There(there))) => {
+                        let there = self.compared(e, &there);
+                        return Err(match self.target.remove(part.dir.as_fd(), &part.name) {
+                            Ok(()) => Failed::There(there),
+                            Err(why) => unnamed(why),
+                        });
+                    }
+                    Err(Failed::Name(why)) => {
+                        return Err(Failed::Name(gone(self.target, part, why)));
+                    }
+                    Err(Failed::Host(why)) => return Err(unnamed(why)),
+                    Err(why) => return Err(why),
+                }
+            }
+            Err(why) => return Err(unnamed(why)),
+        };
+        if let Some(id) = id {
+            self.mine(e, to, id);
         }
-        self.attributes(e, f, report);
+        Ok(())
     }
 
     /// Whether @e is damaged. Read only if nothing else says so, and
@@ -756,8 +975,10 @@ impl<'a> Export<'a> {
                 false => Ok(()),
             }
         });
+        let mut id = None;
         let done = f.and_then(|f| {
-            self.file_made(e, &f, report);
+            id = id_of(&f).ok();
+            self.attributes(e, &f, report);
             // a small file is not worth the wait for a disk
             self.target.close(f, size > self.img.piece())
         });
@@ -787,13 +1008,8 @@ impl<'a> Export<'a> {
         if lost.is_damaged() {
             return Err(Failed::Bad(true, lost.kept(size, &place.told)));
         }
-        match self.target.rename(to.dir.as_fd(), &at.name, &to.name) {
-            Ok(()) => Ok(lost.evidence),
-            Err(why) if refuses_name(&why) || to.name == FINDERS => {
-                Err(self.refused(e, to, removed(self.target, at, why)))
-            }
-            Err(why) => Err(Failed::Unnamed(why, place.spot.path)),
-        }
+        self.name_whole(e, at, to, id)?;
+        Ok(lost.evidence)
     }
 
     /// Whether there is anything against @e, so that its size may be wrong; what to @lost.
@@ -879,19 +1095,15 @@ impl<'a> Export<'a> {
     /// The names beside @to for what is saved of @e, but for those that an entry
     /// of the image has.
     fn places(&self, e: &Planned, to: &Spot) -> impl Iterator<Item = Place> {
-        // what is not UTF-8 is given as list prints it: a Mac takes no other
-        let name = match std::str::from_utf8(&to.name) {
-            Ok(name) => name.to_owned(),
-            Err(_) => escape(&to.name),
-        };
+        let name = to.name.clone();
         let names = self.names_in(e.above);
         (1..=MAX_FREE_NAMES).filter_map(move |n| {
             let this = saved_name(&name, n);
-            let shown = host_shown(Path::new(&this));
+            let shown = |name: &[u8]| host_shown(Path::new(OsStr::from_bytes(name)));
             let told = match n {
-                1 => shown,
+                1 => shown(&this),
                 _ => {
-                    let first = host_shown(Path::new(&saved_name(&name, 1)));
+                    let (shown, first) = (shown(&this), shown(&saved_name(&name, 1)));
                     format!("{shown} ({first} is taken)")
                 }
             };
@@ -905,13 +1117,13 @@ impl<'a> Export<'a> {
         let names = self.names_in(e.above);
         (1..=MAX_FREE_NAMES).filter_map(move |n| {
             let told = format!("bcm-{n}.tmp");
-            let spot = beside(&names, to, told.clone())?;
+            let spot = beside(&names, to, told.clone().into_bytes())?;
             Some(Place { spot, told })
         })
     }
 
-    /// The names that the image has in the directory with this number, folded().
-    fn names_in(&self, nth: usize) -> Rc<HashSet<String>> {
+    /// The names that the image has in the directory with this number.
+    fn names_in(&self, nth: usize) -> Rc<Names> {
         if let Some((of, names)) = &*self.names.borrow()
             && *of == nth
         {
@@ -920,29 +1132,27 @@ impl<'a> Export<'a> {
         let dir = self.plan.get(nth);
         // also of a directory that cannot be read to its end: what was found in it
         let (entries, _) = self.img.readdir(dir.inum, &dir.inode);
-        let names: Rc<HashSet<_>> = Rc::new(entries.iter().map(|e| folded(&e.name)).collect());
+        let names = Rc::new(Names::of(entries.iter().map(|e| &*e.name)));
         self.names.replace(Some((nth, names.clone())));
         names
     }
 
     /// A new file for the parts of @e beside @to, under a name no entry of the
-    /// image has. An error if @to is taken, before all of @e is read for nothing.
-    fn part_file(&mut self, e: &'a Planned, to: &Spot) -> Done<'a, Part> {
-        // the good file of an export before does no harm: @to is not made
-        if self.how.good() {
-            self.free(e, to)?;
-        }
+    /// image has. An error about the name if the target refuses its characters, and there is
+    /// an @other one to try.
+    fn part_file(&mut self, e: &Planned, to: &Spot, other: bool) -> io::Result<Part> {
         let part = |(place, out), tagged| Part { place, out, tagged };
-        match self.first_free(self.places(e, to)) {
-            Ok(made) => Ok(part(made, true)),
-            Err(e) if !refuses_name(&e) && e.kind() != io::ErrorKind::AlreadyExists => {
-                Err(Failed::Host(e))
-            }
-            Err(_) => {
-                let made = self.first_free(self.short_places(e, to));
-                made.map(|made| part(made, false)).map_err(Failed::Host)
-            }
+        let why = match self.first_free(self.places(e, to)) {
+            Ok(made) => return Ok(part(made, true)),
+            Err(why) => why,
+        };
+        let refused = refused(&why);
+        if refused.is_none() && why.kind() != io::ErrorKind::AlreadyExists
+            || refused == Some(Refused::Characters) && other
+        {
+            return Err(why);
         }
+        Ok(part(self.first_free(self.short_places(e, to))?, false))
     }
 
     /// A new file at the first of @places that is free.
@@ -967,7 +1177,7 @@ impl<'a> Export<'a> {
                 1 => "bcm-skipped.txt".into(),
                 n => format!("bcm-skipped-{n}.txt"),
             };
-            if names.contains(&name) {
+            if names.may_be(name.as_bytes()) {
                 continue;
             }
             let path = self.path(name.as_bytes());
@@ -995,11 +1205,11 @@ impl<'a> Export<'a> {
 }
 
 /// The name @name beside @to, if it is none of @names, those that the image has there.
-fn beside(names: &HashSet<String>, to: &Spot, name: String) -> Option<Spot> {
-    (!names.contains(&folded(name.as_bytes()))).then(|| Spot {
+fn beside(names: &Names, to: &Spot, name: Vec<u8>) -> Option<Spot> {
+    (!names.may_be(&name)).then(|| Spot {
         dir: to.dir.clone(),
-        path: to.path.with_file_name(&name),
-        name: name.into_bytes(),
+        path: to.path.with_file_name(OsStr::from_bytes(&name)),
+        name,
     })
 }
 
@@ -1017,9 +1227,10 @@ mod tests {
     use super::*;
     use crate::ended;
     use crate::host::System;
-    use crate::test_tree::{AppleLike, Making, PIECE, Scratch, TestTree, disk_with};
+    use crate::test_tree::{AppleLike, Making, PIECE, Picky, Scratch, TestTree, disk_with};
     use crate::trust::CUT_OFF;
-    use rustix::io::Errno;
+    use bcm_core::names::unescape;
+    use std::fs::File;
     use std::os::fd::BorrowedFd;
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     use std::time::{Duration, UNIX_EPOCH};
@@ -1060,6 +1271,13 @@ mod tests {
     fn list(to: &Scratch) -> Vec<String> {
         let text = String::from_utf8(to.read("bcm-skipped.txt")).unwrap();
         text.lines().map(str::to_owned).collect()
+    }
+
+    /// What @to holds, but for the lists.
+    fn without_lists(to: &Scratch) -> Vec<String> {
+        let mut held = to.holds();
+        held.retain(|p| !p.starts_with("bcm-"));
+        held
     }
 
     #[test]
@@ -2488,28 +2706,36 @@ mod tests {
     fn a_name_that_is_taken_by_an_entry_of_the_export_is_not_there_already() {
         let img = TestTree::new()
             .file("README", b"first")
-            .file("Readme", b"second")
+            .file("Readme", b"secon")
             .symlink("L", b"1")
             .symlink("l", b"2")
             .dir("D")
             .file("D/x", b"1")
             .dir("d")
-            .file("d/y", b"2");
+            .file("d/x", b"2");
         let to = Scratch::new("one-name");
         for before in [false, true] {
             let (code, said) = exported_by(&AppleLike, &img, &to);
-            assert_eq!(code, 7, "{said}");
-            for (name, first) in [("Readme", "README"), ("l", "L"), ("d", "D")] {
-                let line =
-                    format!("left out: /{name}: in the target this is the same name as /{first}");
-                assert!(said.contains(&line), "{said}");
-            }
-            let there = "\n  3 files were there already and were left as they are\n";
+            assert_eq!(code, 0, "{said}");
+            let there = "\n  6 files were there already and were left as they are\n";
             assert_eq!(said.contains(there), before, "{said}");
+            let new = "\n  2 files have another name here than on the disk\n  \
+                       1 folder has another name here than on the disk\n";
+            assert!(said.contains(new), "{said}");
         }
-        let mut held = to.holds();
-        held.retain(|p| !p.starts_with("bcm-"));
-        assert_eq!(held, ["D/", "D/x", "L -> 1", "README"]);
+        assert_eq!(
+            without_lists(&to),
+            [
+                "D/",
+                "D/x",
+                "L -> 1",
+                "README",
+                "Readme (2)",
+                "d (2)/",
+                "d (2)/x",
+                "l (2) -> 2"
+            ]
+        );
     }
 
     #[test]
@@ -2696,28 +2922,33 @@ mod tests {
     }
 
     #[test]
-    fn a_name_that_is_too_long_is_left_out() {
-        let to = Scratch::new("name");
+    fn a_name_that_is_too_long_is_cut_and_keeps_its_ending() {
+        let e = "\u{e9}".repeat(300);
         let img = TestTree::new()
-            .file("a", b"1")
-            .file(&"\u{e9}".repeat(300), b"2")
-            .file_cut("b", b"3", 0);
-        let (code, said) = exported(&img, &to);
-        assert_eq!(code, 6, "{said}");
-        assert_eq!(to.holds(), ["a", "bcm-skipped.txt"]);
-        let lines = lines(&said);
-        assert!(lines[1].starts_with("left out: /\u{e9}"), "{said}");
-        assert_eq!(
-            lines[2..],
-            [
-                "Export finished with errors.",
-                "  1 file copied",
-                "  1 damaged file skipped",
-                "  1 entry left out with all in it: the target does not take its name, or not twice",
-                "  (list: bcm-skipped.txt)",
-                "To save what can be read of the skipped file, run it again with --rescue.",
-            ]
-        );
+            .file(&format!("{e}1.txt"), b"1")
+            .file(&format!("{e}2.txt"), b"2")
+            .dir(&"d".repeat(300))
+            .file(&format!("{}/f", "d".repeat(300)), b"3");
+        let cut = |n: usize, last: &str| format!("{}{last}", "\u{e9}".repeat(n));
+        for (host, d, n) in [(Picky(b"", 255), 255, 125), (Picky(b"", 143), 143, 69)] {
+            let to = Scratch::new("long-names");
+            for _ in 0..2 {
+                let (code, said) = exported_by(&host, &img, &to);
+                assert_eq!(code, 0, "{said}");
+                let dir = "d".repeat(d);
+                assert_eq!(
+                    without_lists(&to),
+                    [
+                        format!("{dir}/"),
+                        format!("{dir}/f"),
+                        cut(n - 2, " (2).txt"),
+                        cut(n, ".txt")
+                    ]
+                );
+                assert_eq!(to.read(&cut(n, ".txt")), b"1");
+                assert_eq!(to.read(&cut(n - 2, " (2).txt")), b"2");
+            }
+        }
     }
 
     /// @n files that cannot be read, and one that can.
@@ -3114,9 +3345,10 @@ mod tests {
                 to.0.join("A")
                     .symlink_metadata()
                     .is_ok_and(|m| m.is_symlink());
-            assert_eq!(code, if link { 0 } else { 7 }, "{said}");
-            let same = "left out: /A: in the target this is the same name as /a\n";
-            assert_eq!(said.contains(same), !link, "{said}");
+            assert_eq!(code, 0, "{said}");
+            let new = "\n  1 file has another name here than on the disk\n";
+            assert_eq!(said.contains(new), !link, "{said}");
+            assert!(link || to.holds()[0].starts_with("A (2) -> "));
         }
         assert_eq!(outside.holds(), [""; 0]);
     }
@@ -3144,13 +3376,14 @@ mod tests {
     }
 
     #[test]
-    fn of_names_that_are_one_in_the_target_the_first_is_written() {
+    fn of_names_that_are_one_in_the_target_the_first_keeps_it_and_the_others_get_a_number() {
         let to = Scratch::new("same-names");
         let large = data(2 * PIECE);
         let img = TestTree::new()
-            .file("README", b"first")
-            .file("Readme", b"second")
-            .file("readme", &large)
+            .file("README.txt", b"first")
+            .file("Readme.txt", b"second")
+            .file("readme.txt", &large)
+            .file("readme (3).TXT", b"the image's own")
             .dir("D")
             .file("D/x", b"1")
             .dir("d")
@@ -3159,52 +3392,306 @@ mod tests {
             .symlink("d/e/l", b"x")
             .symlink("L", b"1")
             .symlink("l", b"2")
-            .file("z", b"last");
+            .file("\u{e9}", b"composed")
+            .file("e\u{301}", b"decomposed");
         let (code, said) = exported_by(&AppleLike, &img, &to);
-        assert_eq!(code, 7, "{said}");
+        assert_eq!(code, 0, "{said}");
         assert_eq!(
-            to.holds(),
-            ["D/", "D/x", "L -> 1", "README", "bcm-skipped.txt", "z"]
+            without_lists(&to),
+            [
+                "D/",
+                "D/x",
+                "L -> 1",
+                "README.txt",
+                "Readme (2).txt",
+                "d (2)/",
+                "d (2)/e/",
+                "d (2)/e/l -> x",
+                "d (2)/y",
+                "e\u{301}",
+                "l (2) -> 2",
+                "readme (3).TXT",
+                "readme (4).txt",
+                "\u{e9} (2)",
+            ]
         );
-        assert_eq!(to.read("README"), b"first");
+        assert_eq!(to.read("README.txt"), b"first");
+        assert_eq!(to.read("Readme (2).txt"), b"second");
+        assert!(to.read("readme (4).txt") == large);
+        assert_eq!(to.read("e\u{301}"), b"decomposed");
+        assert_eq!(to.read("\u{e9} (2)"), b"composed");
         assert_eq!(
             list(&to),
             [
-                "left out: /Readme: in the target this is the same name as /README",
-                "left out: /d: in the target this is the same name as /D; what is in it, 3 in \
-                 all, is left out too",
-                "left out: /readme: in the target this is the same name as /README",
-                "left out: /l: in the target this is the same name as /L",
+                "other name: /Readme.txt -> Readme (2).txt",
+                "other name: /d -> d (2)",
+                "other name: /readme.txt -> readme (4).txt",
+                "other name: /\u{e9} -> \u{e9} (2)",
+                "other name: /l -> l (2)",
             ]
         );
-        assert!(
-            said.contains("\n  4 entries left out with all in them: "),
-            "{said}"
+        assert_eq!(
+            lines(&said),
+            [
+                "Export finished. 8 files copied.",
+                "  3 links copied",
+                "  4 files have another name here than on the disk",
+                "  1 folder has another name here than on the disk",
+                "  (list: bcm-skipped.txt)",
+            ]
         );
     }
 
     #[test]
-    fn a_name_that_is_not_text_is_left_out_where_the_target_wants_text() {
-        let img = TestTree::new()
-            .file_named(b"a\xff", b"1")
-            .file_named(b"b\xff", &data(2 * PIECE))
-            .file("c", b"3");
-        let to = Scratch::new("not-text");
-        let (code, said) = exported_by(&AppleLike, &img, &to);
-        assert_eq!(code, 7, "{said}");
-        assert_eq!(to.holds(), ["bcm-skipped.txt", "c"]);
-        let list = list(&to);
-        for (line, name) in list.iter().zip(["a", "b"]) {
-            let start = format!("left out: /{name}\\xff: the target does not take this name: ");
-            assert!(line.starts_with(&start), "{line}");
+    fn a_later_export_finds_the_changed_names_whatever_was_missing() {
+        // all of one size and date, so that only the names tell them apart
+        let names = [
+            "README", "ReadMe", "Readme", "a:b", "a?b", "readme", "\u{e9}", "e\u{301}",
+        ];
+        let mut img = TestTree::new();
+        for dir in ["", "D/", "d/", "x:y/"] {
+            if !dir.is_empty() {
+                img = img.dir(dir.trim_end_matches('/'));
+            }
+            for name in names {
+                let path = format!("{dir}{name}");
+                let data = format!("{path:-<20}");
+                img = img.file(&path, data.as_bytes()).changed_at(&path, DATE);
+            }
+            img = img.symlink(&format!("{dir}L"), b"1");
+            img = img.symlink(&format!("{dir}l"), b"2");
         }
-        assert_eq!(list.len(), 2);
+        img = img.file_named(b"\xff", b"1");
+        let host = Picky(b":?", 255);
+        let to = Scratch::new("found-again");
+        assert_eq!(exported_by(&host, &img, &to).0, 0);
+        let whole = without_lists(&to);
+        let all = whole.iter().filter(|p| !p.ends_with('/')).count();
+        assert_eq!(all, 4 * (names.len() + 2) + 1, "{whole:?}");
+        let contents = |held: &[String]| -> Vec<Vec<u8>> {
+            let files = held
+                .iter()
+                .filter(|p| !p.contains(" -> ") && !p.ends_with('/'));
+            files.map(|p| to.read(p)).collect()
+        };
+        let data = contents(&whole);
+
+        // killed after any number of entries, or some removed by hand
+        for (nth, step) in (0..all).map(|n| (n, all)).chain([(0, 2), (1, 2), (0, 1)]) {
+            let gone: Vec<_> = whole.iter().filter(|p| !p.ends_with('/')).collect();
+            let gone: Vec<_> = gone.into_iter().skip(nth).step_by(step).collect();
+            for path in &gone {
+                let path = path.split(" -> ").next().unwrap();
+                std::fs::remove_file(to.0.join(path)).unwrap();
+            }
+            let (code, said) = exported_by(&host, &img, &to);
+            assert_eq!(code, 0, "{said}");
+            assert_eq!(without_lists(&to), whole, "without {gone:?}");
+            assert!(contents(&whole) == data, "without {gone:?}");
+            let there = format!("\n  {} files were there already", all - gone.len());
+            assert_eq!(said.contains(&there), all - gone.len() > 1, "{said}");
+            for list in to.holds().iter().filter(|p| p.starts_with("bcm-")) {
+                std::fs::remove_file(to.0.join(list)).unwrap();
+            }
+        }
     }
 
-    /// Whatever this system does with such names, it does one of two things.
     #[test]
-    fn each_name_is_written_as_it_is_or_left_out_and_named() {
-        let names: [&[u8]; 9] = [
+    fn a_changed_name_leaves_the_user_s_own_files_alone() {
+        let to = holding(
+            "own-numbers",
+            &[("Readme (2)", b"mine"), ("a\u{ff1a}b", b"mine")],
+        );
+        std::fs::create_dir(to.0.join("Readme (3)")).unwrap();
+        let img = TestTree::new()
+            .file("README", b"first")
+            .file("Readme", b"second")
+            .file("a:b", b"third");
+        for before in [false, true] {
+            let (code, said) = exported_by(&Picky(b":", 255), &img, &to);
+            assert_eq!(code, 0, "{said}");
+            let there = "\n  3 files were there already and were left as they are\n";
+            assert_eq!(said.contains(there), before, "{said}");
+            assert_eq!(
+                without_lists(&to),
+                [
+                    "README",
+                    "Readme (2)",
+                    "Readme (3)/",
+                    "Readme (4)",
+                    "a\u{ff1a}b",
+                    "a\u{ff1a}b (2)"
+                ]
+            );
+        }
+        assert_eq!(to.read("Readme (2)"), b"mine");
+        assert_eq!(to.read("Readme (4)"), b"second");
+        assert_eq!(to.read("a\u{ff1a}b"), b"mine");
+        assert_eq!(to.read("a\u{ff1a}b (2)"), b"third");
+    }
+
+    #[test]
+    fn a_name_new_in_the_image_takes_none_that_was_given_before() {
+        let to = Scratch::new("new-in-image");
+        let old = || {
+            TestTree::new()
+                .file("Readme", b"aaaa")
+                .file("readme", b"bbbb")
+        };
+        assert_eq!(exported_by(&AppleLike, &old(), &to).0, 0);
+        assert_eq!(without_lists(&to), ["Readme", "readme (2)"]);
+        let new = old().file("README", b"cccc").file("ReadMe", b"dddd");
+        for _ in 0..2 {
+            assert_eq!(exported_by(&AppleLike, &new, &to).0, 0);
+        }
+        let held = without_lists(&to);
+        assert_eq!(held, ["README (3)", "ReadMe (4)", "Readme", "readme (2)"]);
+        let data = held.iter().map(|p| to.read(p)).collect::<Vec<_>>();
+        assert_eq!(data, [b"cccc", b"dddd", b"aaaa", b"bbbb"]);
+    }
+
+    #[test]
+    fn what_the_target_refuses_in_a_name_becomes_a_lookalike() {
+        let large = data(2 * PIECE);
+        let img = TestTree::new()
+            .file_named(b"a\xff", b"1")
+            .file_named(b"b:\xff.x", &large)
+            .file("a_", b"2")
+            .file("c?", b"3")
+            .file("c*", b"4")
+            .dir("d:e")
+            .file("d:e/f|", b"5")
+            .symlink("l:", b"d:e/f|")
+            .file("fine", b"6");
+        let expected = [
+            (
+                &AppleLike as &dyn Host,
+                vec![
+                    "a_",
+                    "a_ (2)",
+                    "b:_.x",
+                    "c*",
+                    "c?",
+                    "d:e/",
+                    "d:e/f|",
+                    "fine",
+                    "l: -> d:e/f|",
+                ],
+            ),
+            (
+                &Picky(b":?*|", 255),
+                vec![
+                    "a_",
+                    "a_ (2)",
+                    "b\u{ff1a}_.x",
+                    "c\u{ff0a}",
+                    "c\u{ff1f}",
+                    "d\u{ff1a}e/",
+                    "d\u{ff1a}e/f\u{ff5c}",
+                    "fine",
+                    "l\u{ff1a} -> d:e/f|",
+                ],
+            ),
+        ];
+        for (host, held) in expected {
+            let to = Scratch::new("lookalikes");
+            for before in [false, true] {
+                let (code, said) = exported_by(host, &img, &to);
+                assert_eq!(code, 0, "{said}");
+                assert_eq!(without_lists(&to), held);
+                assert_eq!(
+                    said.contains("\n  8 files were there already "),
+                    before,
+                    "{said}"
+                );
+            }
+            assert_eq!(to.read("a_"), b"2");
+            assert_eq!(to.read("a_ (2)"), b"1");
+            assert!(to.read(held[2]) == large);
+            assert_eq!(list(&to)[0], "other name: /a\\xff -> a_ (2)");
+        }
+    }
+
+    /// A disk on which all empty files have one inode, as FAT gives none to them.
+    struct OneEmpty;
+
+    impl OneEmpty {
+        const INODE: u64 = 999_999_999;
+    }
+
+    impl Host for OneEmpty {
+        fn look(&self, at: BorrowedFd<'_>, name: &[u8]) -> io::Result<There> {
+            let mut there = System.look(at, name)?;
+            if there.size == 0 {
+                there.id.1 = Self::INODE;
+            }
+            Ok(there)
+        }
+
+        fn names(&self, at: BorrowedFd<'_>) -> io::Result<Vec<(Vec<u8>, u64)>> {
+            let names = System.names(at)?.into_iter();
+            Ok(names
+                .map(|(name, _)| {
+                    let inode = self.look(at, &name).unwrap().id.1;
+                    (name, inode)
+                })
+                .collect())
+        }
+    }
+
+    #[test]
+    fn empty_files_with_one_inode_are_not_one_name() {
+        let img = TestTree::new()
+            .file("a", b"")
+            .file("b", b"")
+            .dir("d")
+            .file("d/a", b"")
+            .file("d/b", b"");
+        let to = Scratch::new("empty");
+        for there in ["", "4 files were", "4 files were"] {
+            let (code, said) = exported_by(&OneEmpty, &img, &to);
+            assert_eq!(code, 0, "{said}");
+            assert!(said.contains(there), "{said}");
+            assert_eq!(without_lists(&to), ["a", "b", "d/", "d/a", "d/b"]);
+        }
+        let img = TestTree::new().file("A", b"").file("a", b"");
+        let to = Scratch::new("empty-one-name");
+        for _ in 0..2 {
+            assert_eq!(exported_by(&AppleLike, &img, &to).0, 0);
+            assert_eq!(without_lists(&to), ["A", "a (2)"]);
+        }
+    }
+
+    #[test]
+    fn a_name_that_is_refused_only_for_the_whole_file_is_changed_then() {
+        /// Takes a part's name with a dot at the end, but not the file's.
+        struct Late;
+        impl Host for Late {
+            fn rename(&self, at: BorrowedFd<'_>, from: &[u8], to: &[u8]) -> io::Result<()> {
+                match to.ends_with(b".") {
+                    true => Err(Errno::INVAL.into()),
+                    false => System.rename(at, from, to),
+                }
+            }
+        }
+        let img = TestTree::new().file("a.", b"1").file("b.", b"2");
+        let to = Scratch::new("late");
+        for before in [false, true] {
+            let (code, said) = exported_by(&Late, &img, &to);
+            assert_eq!(code, 0, "{said}");
+            assert_eq!(
+                said.contains("\n  2 files were there already "),
+                before,
+                "{said}"
+            );
+            assert_eq!(without_lists(&to), ["a\u{ff0e}", "b\u{ff0e}"]);
+        }
+    }
+
+    /// Whatever this system does with such names.
+    #[test]
+    fn each_name_is_there_as_it_is_or_as_the_list_says() {
+        let names: [&[u8]; 10] = [
             b"README",
             b"Readme",
             b"a:b",
@@ -3214,39 +3701,28 @@ mod tests {
             "e\u{301}".as_bytes(),
             "..\u{2215}x".as_bytes(),
             b"CON",
+            &[b'n'; 300],
         ];
         let to = Scratch::new("each-name");
         let img = names
             .iter()
             .fold(TestTree::new(), |img, n| img.file_named(n, n));
         let (code, said) = exported(&img, &to);
-        let there: HashMap<Vec<u8>, Vec<u8>> = std::fs::read_dir(&to.0)
-            .unwrap()
-            .map(|e| e.unwrap())
-            .map(|e| {
-                (
-                    e.file_name().as_bytes().into(),
-                    std::fs::read(e.path()).unwrap(),
-                )
-            })
-            .collect();
-        let mut left_out = 0;
-        for n in names {
-            let named = said.contains(&format!("left out: /{}: ", escape(n)));
-            assert_eq!(
-                there.get(n).map(|d| d == n),
-                (!named).then_some(true),
-                "{said}"
-            );
-            left_out += usize::from(named);
+        assert_eq!(code, 0, "{said}");
+        let list = list(&to);
+        let mut changed = 0;
+        for name in names {
+            let old = format!("other name: /{} -> ", escape(name));
+            let new = list.iter().find_map(|l| l.strip_prefix(&old));
+            changed += usize::from(new.is_some());
+            let now = new.map_or(name.to_vec(), |new| unescape(new).unwrap());
+            let data = std::fs::read(to.0.join(OsStr::from_bytes(&now))).unwrap();
+            assert_eq!(data, name, "{said}");
         }
-        assert_eq!(code, if left_out == 0 { 0 } else { 7 }, "{said}");
-        assert_eq!(
-            there.len(),
-            names.len() - left_out + usize::from(left_out != 0)
-        );
+        assert_eq!(list.len(), changed);
+        assert_eq!(to.holds().len(), names.len() + 1);
         if cfg!(target_os = "linux") {
-            assert_eq!(left_out, 0, "{said}");
+            assert_eq!(changed, 1, "only what is too long: {said}");
         }
     }
 
@@ -3318,30 +3794,13 @@ mod tests {
         assert!(said.contains("allow writing to its folder, or export with --rescue --all"));
     }
 
-    #[test]
-    fn a_rescue_names_again_what_an_export_before_left_out_for_its_name() {
-        const ONLY: How = How {
-            all: false,
-            ..RESCUE
-        };
-        let long = "n".repeat(256);
-        let img = TestTree::new()
-            .file("README", b"first")
-            .file("Readme", b"second")
-            .file("a", b"1")
-            .file(&long, b"1");
-        let to = Scratch::new("left-out-before");
-        assert_eq!(exported_by(&AppleLike, &img, &to).0, 7);
-        let (code, said) = ended(|report| export(&img, &AppleLike, &[], &to.0, ONLY, report));
-        assert_eq!(code, 7, "{said}");
-        assert!(said.contains("bcm: left out: /Readme: "), "{said}");
-        assert!(
-            said.contains(&format!("bcm: left out: /{long}: ")),
-            "{said}"
-        );
-        assert!(!said.contains("nothing to rescue"), "{said}");
-        assert!(said.contains("\n  2 good files left out: "), "{said}");
+    const ONLY: How = How {
+        all: false,
+        ..RESCUE
+    };
 
+    #[test]
+    fn a_rescue_tells_what_is_not_there_from_an_export_before() {
         let img = TestTree::new().file("a", b"1").dir("d").file("d/b", b"2");
         let to = Scratch::new("nothing-before");
         for (before, last) in [
@@ -3369,11 +3828,68 @@ mod tests {
     }
 
     #[test]
-    fn a_rescue_saves_nothing_in_a_folder_of_another_name() {
-        let how = How {
-            all: false,
-            ..RESCUE
+    fn a_rescue_finds_the_names_that_an_export_before_changed() {
+        let img = TestTree::new()
+            .file("README", b"1")
+            .file("Readme", b"2")
+            .file("a:b", b"3")
+            .dir("d:e")
+            .file("d:e/f", b"4")
+            .symlink("l:", b"x");
+        let host = Picky(b":", 255);
+        let to = Scratch::new("rescue-changed");
+        assert_eq!(exported_by(&host, &img, &to).0, 0);
+        let held = to.holds();
+        let (code, said) = ended(|report| export(&img, &host, &[], &to.0, ONLY, report));
+        assert_eq!(code, 0, "{said}");
+        assert_eq!(
+            lines(&said),
+            [
+                "Export finished. There is nothing to rescue.",
+                "  5 good files left out: --rescue --all copies them too"
+            ]
+        );
+        assert_eq!(to.holds(), held);
+    }
+
+    #[test]
+    fn a_rescued_part_has_the_changed_name_with_its_tag() {
+        let bad = |img: TestTree, path: &str| img.file_bad(path, &data(PIECE), 512, &[1]);
+        let mut img = TestTree::new();
+        img = bad(img, "A:").file("a:", b"good");
+        img = bad(img.file("README", b"good"), "Readme");
+        img = bad(img, "X")
+            .file("x", b"good")
+            .file("readme", b"good, too");
+        let host = Picky(b":", 255);
+        let good = ["README", "a\u{ff1a} (2)", "readme (3)", "x"];
+        let parts = |x: &str| {
+            let mut all = ["A\u{ff1a}.incomplete", "Readme (2).incomplete", x].map(str::to_owned);
+            all.sort();
+            all
         };
+        for (exported_before, how, x) in [
+            (true, ONLY, "X (2).incomplete"),
+            (true, RESCUE, "X (2).incomplete"),
+            (false, RESCUE, "X.incomplete"),
+        ] {
+            let to = Scratch::new("tagged");
+            if exported_before {
+                assert_eq!(exported_by(&host, &img, &to).0, 6);
+                assert_eq!(without_lists(&to), good);
+            }
+            let (code, said) = ended(|report| export(&img, &host, &[], &to.0, how, report));
+            assert_eq!(code, 6, "{said}");
+            let mut want: Vec<_> = good.iter().map(|&s| s.to_owned()).collect();
+            want.extend(parts(x));
+            want.sort();
+            assert_eq!(without_lists(&to), want, "{said}");
+            assert!(said.contains("is in Readme (2).incomplete"), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_rescue_saves_nothing_in_a_folder_of_another_name() {
         let img = TestTree::new()
             .dir("D")
             .file_bad("D/f", &data(PIECE), 512, &[1])
@@ -3384,15 +3900,23 @@ mod tests {
         for before in [false, true] {
             let to = Scratch::new("same-folder");
             if before {
-                exported_by(&AppleLike, &img, &to);
+                assert_eq!(exported_by(&AppleLike, &img, &to).0, 6);
             }
-            let (code, said) = ended(|report| export(&img, &AppleLike, &[], &to.0, how, report));
+            let (code, said) = ended(|report| export(&img, &AppleLike, &[], &to.0, ONLY, report));
             assert_eq!(code, 6, "{said}");
-            let mut held = to.holds();
-            held.retain(|p| !p.starts_with("bcm-"));
-            assert_eq!(held, ["D/", "D/f.incomplete"]);
-            assert_eq!(said.matches("bcm: left out: /d: ").count(), 1, "{said}");
-            assert!(!said.contains("/d/f"), "{said}");
+            assert_eq!(
+                without_lists(&to),
+                [
+                    "D/",
+                    "D/f.incomplete",
+                    "d (2)/",
+                    "d (2)/e/",
+                    "d (2)/e/f.incomplete",
+                    "d (2)/f.incomplete"
+                ]
+            );
+            let new = "\n  1 folder has another name here than on the disk\n";
+            assert!(said.contains(new), "{said}");
         }
     }
 }

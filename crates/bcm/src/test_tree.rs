@@ -654,14 +654,15 @@ pub fn disk_with(room: usize, full: io::ErrorKind) -> impl Host {
     )
 }
 
-/// A disk that finds a name whichever its case is, and takes only UTF-8.
+/// A disk that finds a name whichever its case is and however its accents are written, and
+/// takes only UTF-8.
 pub struct AppleLike;
 
 impl AppleLike {
     /// The name in @at that @name leads to, if there is one; else itself.
     fn led_to(at: BorrowedFd<'_>, name: &[u8]) -> io::Result<Vec<u8>> {
         let folded = |name: &[u8]| match std::str::from_utf8(name) {
-            Ok(name) => Ok(name.to_lowercase()),
+            Ok(name) => Ok(name.to_lowercase().replace("e\u{301}", "\u{e9}")),
             Err(_) => Err(Errno::ILSEQ),
         };
         let want = folded(name)?;
@@ -704,6 +705,54 @@ impl Host for AppleLike {
 
     fn look(&self, at: BorrowedFd<'_>, name: &[u8]) -> io::Result<There> {
         System.look(at, &Self::led_to(at, name)?)
+    }
+}
+
+/// One that also takes no name with one of these characters, or longer than so many bytes,
+/// as FAT, exFAT and encrypted folders. Asked for a name with such a character it says
+/// that nothing has it.
+pub struct Picky(pub &'static [u8], pub usize);
+
+impl Picky {
+    fn takes<'n>(&self, name: &'n [u8]) -> io::Result<&'n [u8]> {
+        match name {
+            n if n.len() > self.1 => Err(Errno::NAMETOOLONG.into()),
+            n if n.iter().any(|b| self.0.contains(b)) => Err(Errno::INVAL.into()),
+            n => Ok(n),
+        }
+    }
+}
+
+impl Host for Picky {
+    fn open_dir(&self, at: BorrowedFd<'_>, name: &[u8]) -> io::Result<OwnedFd> {
+        AppleLike.open_dir(at, self.takes(name)?)
+    }
+
+    fn make_dir(&self, at: BorrowedFd<'_>, name: &[u8]) -> io::Result<()> {
+        AppleLike.make_dir(at, self.takes(name)?)
+    }
+
+    fn create(&self, at: BorrowedFd<'_>, name: &[u8]) -> io::Result<Box<dyn Out>> {
+        AppleLike.create(at, self.takes(name)?)
+    }
+
+    fn link(&self, target: &[u8], at: BorrowedFd<'_>, name: &[u8]) -> io::Result<()> {
+        AppleLike.link(target, at, self.takes(name)?)
+    }
+
+    fn rename(&self, at: BorrowedFd<'_>, from: &[u8], to: &[u8]) -> io::Result<()> {
+        AppleLike.rename(at, self.takes(from)?, self.takes(to)?)
+    }
+
+    fn remove(&self, at: BorrowedFd<'_>, name: &[u8]) -> io::Result<()> {
+        AppleLike.remove(at, self.takes(name)?)
+    }
+
+    fn look(&self, at: BorrowedFd<'_>, name: &[u8]) -> io::Result<There> {
+        match name.len() > self.1 {
+            true => Err(Errno::NAMETOOLONG.into()),
+            false => AppleLike.look(at, name),
+        }
     }
 }
 

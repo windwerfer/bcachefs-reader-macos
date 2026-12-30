@@ -96,11 +96,20 @@ impl Plan {
     }
 
     /// Where the entry with this number is, from the top.
-    pub fn path(&self, mut nth: usize) -> Vec<u8> {
+    pub fn path(&self, nth: usize) -> Vec<u8> {
+        self.path_by(nth, |e| &e.name)
+    }
+
+    /// The same path with the names that @name gives.
+    pub fn path_by<'a>(
+        &'a self,
+        mut nth: usize,
+        name: impl Fn(&'a Planned) -> &'a [u8],
+    ) -> Vec<u8> {
         let mut names = Vec::new();
         while nth != TOP {
             let e = self.get(nth);
-            names.push(&*e.name);
+            names.push(name(e));
             nth = e.above;
         }
         names.reverse();

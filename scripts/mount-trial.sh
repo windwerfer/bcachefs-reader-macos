@@ -589,7 +589,7 @@ mount: answer 0 0 0
 mount as root: answer 0 0 0
 attributes: answer 0 0 0
 names: answer 0 0 0
-names as root: answer 0 0 0
+names as root: answer 0 0 13
 nearly right handle: answer 0 0 10001
 invented handle: answer 0 0 10001
 no handle: answer 0 0 10001

@@ -17,12 +17,12 @@ Current state only, at most 60 lines. History is in the [devlog](docs/agents/dev
 
 - **The owner's test on their own Mac passed** on 2026-12-29, Finder by hand included ([works](docs/works.md)); found: G75 (in Finder it looks like a server named `<`) to G78.
   That Mac's Claude session, `realMac`, runs tests for us; files go to it through the exchange server, folder `files/macosbcachefs` (`../bcachefs-shared/file-exchange.md`).
-- **Branch `finder-name`** (db8e580, worktree `/var/tmp/macbcachefs/finder/wt`), for G75: `<SOCKET>:/NAME` by default, and `--finder-name` over TCP ("bcachefs" in the sidebar).
-  Compiled; `test-reader.sh`, `lint.sh`, `docs-check.sh` pass on Linux. Pushed as `mount/finder-name` on 2026-12-30: run 52649672281 tries it on two of GitHub's Macs, with a second
-  account that attacks. All passed: the other account
-  was refused everywhere, on both Macs, with and without the name. Next: a review, `test/finder-name`, then `main`.
+- **The mount's name** (G75) is on `main` since 2026-12-30 (ce79b3e, CI 52723098014 and trial 52723130639 passed): `<SOCKET>:/NAME` by default, `--finder-name` over TCP for "bcachefs" in the
+  sidebar. A second account was refused everywhere on two Macs; root gets no names either. Open: G79 to G83, and its look in Finder's window with the real program.
+- **Branch `words`** (worktree `/var/tmp/macbcachefs/words/wt`, not pushed): the messages as decided on 2026-12-30, files that could not be checked are copied. The code is done; `scripts/images/`
+  is being adapted. Then: `test/words`, a review, `main`.
 - **The list beyond Linux** (`/var/tmp/macbcachefs/tmp/beyond-linux.md`, by reading only) is answered: [decisions](docs/agents/decisions.md), 2026-12-30, two entries. They go before the rules planned in step 0 below.
-- **Order of the owner, 2026-12-30:** 1. `finder-name` into `main`; 2. the messages and the copying as decided (files that could not be checked are copied, existing files skipped, lookalike names, no limit);
+- **Order of the owner, 2026-12-30:** 1. done; 2. the messages and the copying as decided (files that could not be checked are copied, existing files skipped, lookalike names, no limit);
   3. the system's log, a missing disk; 4. the file whose recorded amount does not fit: try it on Linux, draft a question to upstream; 5. the partitions of one drive together in Finder; then the engine's own process (ask first).
 - The snapshot fix (G72) is on `main` alone, taken from `second-look`; what else is in that branch had no review, and there G74 reaches `list -R` and `export` too.
 

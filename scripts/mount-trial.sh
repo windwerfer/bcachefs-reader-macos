@@ -356,15 +356,19 @@ public_port() {
     fail "another user cannot mount it, but for another reason: $(cat "$WORK/out")"
   fi
 
-  # As many connections as they can make, while its own user reads
+  # As many connections as they can make, while its own user reads: by a new mount, as macOS has all of the first in its cache
+  within 60 /sbin/mount_nfs -o "$options" "$source" "$again" || fail "its own user cannot mount it a third time"
   as_other "$PYTHON" -I "$WORK/attack.py" crowd "$port" 30 > "$WORK/crowd" 2>&1 &
   crowd=$!
   while kill -0 "$crowd" 2> /dev/null && ! grep -q begins "$WORK/crowd"; do sleep 0.1; done
   before=$SECONDS
-  measured "read all of it in a crowd" tar -cf - -C "$AT" .
+  nfsstat -c -3 -f JSON > "$WORK/crowded" 2> /dev/null || true
+  measured "read all of it in a crowd" tar -cf - -C "$again" .
+  calls "$WORK/crowded" | grep -qE '(^|[ ,])Read [1-9]' || fail "nothing was read from bcm in the crowd, so this shows nothing"
   [[ $((SECONDS - before)) -lt 30 ]] || fail "a crowd at the port holds its own user up"
   kill -0 "$crowd" 2> /dev/null || fail "the crowd was gone before all was read, so this shows nothing"
   # A new connection has to wait among them: a mount, or the word that it was unmounted
+  within 60 umount "$again" || fail "umount in the crowd: exit code $?"
   before=$SECONDS status=0
   within 60 /sbin/mount_nfs -o "$options" "$source" "$again" 2> /dev/null || status=$?
   say "note: a new mount in the crowd: exit code $status after $((SECONDS - before)) s"

@@ -116,17 +116,6 @@ pub struct Owner {
     pub gid: u32,
 }
 
-/// What root gets besides the owner.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Root {
-    /// Everything: nobody but the kernel and root itself can be behind such a call.
-    All,
-    /// Only that the mount is there and what its root is like, which the kernel asks for
-    /// itself. Any user can have the kernel connect to a port, by a mount of their own; what
-    /// a service of root read through that one would stay in its cache.
-    Attributes,
-}
-
 /// Stands for an entry that is in the image but leads to nothing that can be trusted.
 /// Were its look-up refused, macOS's `ls`, `find` and `cp -R` would leave it out without
 /// a word (docs/pitfalls.md).
@@ -185,7 +174,6 @@ pub struct Server<'a, 'e> {
     img: &'a dyn Tree,
     report: &'a mut Report<'e>,
     owner: Owner,
-    root: Root,
     /// The one path that can be mounted.
     path: String,
     /// In every handle: one of another server, or an invented one, is none.
@@ -213,7 +201,6 @@ impl<'a, 'e> Server<'a, 'e> {
     pub fn new(
         img: &'a dyn Tree,
         owner: Owner,
-        root: Root,
         path: String,
         secret: [u8; 16],
         report: &'a mut Report<'e>,
@@ -222,7 +209,6 @@ impl<'a, 'e> Server<'a, 'e> {
             img,
             report,
             owner,
-            root,
             path,
             secret,
             damaged: false,
@@ -267,12 +253,15 @@ impl<'a, 'e> Server<'a, 'e> {
             .is_some_and(|uid| uid == self.owner.uid || uid == 0)
     }
 
-    /// The same for a procedure of NFS: see Root.
+    /// The same for a procedure of NFS. root gets only that the mount is there and what its
+    /// root is like, which the kernel asks for itself. Any user can have the kernel connect
+    /// to a port, and probably to a socket that they cannot open themselves, by a mount of
+    /// their own; what a service of root read through that one would stay in its cache.
     fn allowed_nfs(&self, call: &Call<'_>) -> bool {
         // GETATTR, FSSTAT, FSINFO, PATHCONF
         let harmless = matches!(call.procedure, 1 | 18..=20);
         let owner = call.uid == Some(self.owner.uid);
-        self.allowed(call) && (owner || harmless || self.root == Root::All)
+        self.allowed(call) && (owner || harmless)
     }
 
     /// The MOUNT protocol.
@@ -982,7 +971,7 @@ mod tests {
     fn served(img: &TestTree, test: impl FnOnce(&mut Client<'_, '_>)) -> (i32, String) {
         ended(|report| {
             let owner = Owner { uid: UID, gid: 20 };
-            let server = Server::new(img, owner, Root::All, PATH.into(), SECRET, report);
+            let server = Server::new(img, owner, PATH.into(), SECRET, report);
             let uid = Some(UID);
             test(&mut Client {
                 server,
@@ -1199,9 +1188,8 @@ mod tests {
     }
 
     #[test]
-    fn root_gets_no_names_and_no_contents_where_others_can_connect() {
+    fn root_gets_no_names_and_no_contents() {
         served(&tree(), |c| {
-            c.server.root = Root::Attributes;
             let (root, f) = (c.root(), c.at("d/f"));
             c.uid = Some(0);
             assert_eq!(c.root(), root);

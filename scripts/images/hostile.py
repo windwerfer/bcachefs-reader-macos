@@ -31,11 +31,9 @@ DEFAULT = ("unclean",)  # for every push: its journal is replayed, and it is qui
 CATS = 2  # files that an export did not give, and as many that it gave, read by cat
 SAYS_DAMAGE = (check.OPEN, check.READ)  # the exit codes that say that the image is damaged, or not to be read
 TOO_BIG, NAME = 8, 7  # a size past the limit; a name that the target does not take
-NO_CHECKSUM = b"note: the superblock has no checksum"  # crates/bcm/src/report.rs
 KILLED = 60  # seconds after its lost+found was made in which the format of an unclean row is surely killed (bti/build.py)
 ZEROES = bytes(check.BLOCK)
-NOTE, FOLDER = "note", "folder not verified"
-SAID = re.compile(rb"^(?:bcm: )?(not read|not verified|not written|left out|too large|not supported|note): /(.*)$", re.M)
+SAID = re.compile(rb"^(?:bcm: )?(not read|not checked|folder not checked|not written|left out|too large|not supported): /(.*)$", re.M)
 LAST_WORDS = re.compile(rb"^(?:bcm: )?Export (?:finished|stopped)", re.M)  # crates/bcm/src/ending.rs
 JOURNAL_V1, JOURNAL_V2, MEMBERS_V2 = 0, 9, 11  # fields of the superblock (fs/format.rs)
 
@@ -43,20 +41,25 @@ SECTOR = 512
 JSET_MAGIC = 0x245235c1a3625032  # with the first half of the internal UUID: how a journal entry begins (fs/sb/io.rs)
 UUID, HEADER = 40, struct.Struct("<QQIIIIQ")  # its place in the superblock; an entry from byte 16, up to its last_seq
 CRC32C, NO_FLUSH = 1, 1 << 5  # in the flags of an entry: the kind of its checksum, in the lowest 4 bits; it is no flush
-UNSAFE = b"note: %s." % check.UNSAFE
+NAMES = re.compile(rb"btrees: .*\b(?:dirents|inodes)\b")  # in the details of an export's list: files may be missing
+MISSING = b", and files may be missing."  # the end of check.sentence()
 REPLAYED = re.compile(rb"replaying entries \d+-(\d+)")  # fs/journal/read.rs, on stderr
 
 # What nobody can decide, counted by these names
 OLDER_SAID = "an older state, said with exit 6"
-OLDER = "the state of the flush before the newest, with a note"
-NOTED = "exit 0, other data in a file with a note (G22)"
-UNNAMED = "export: missing, and only the exit code says so"
-UNLISTED = "list: missing, and only the exit code says so"
-LISTED = "list: another entry, and only the exit code says so"
-UNVERIFIED = "rescue: other data under a name with .unverified"
-UNCHECKED = "show-super: another field, and bcm says that the superblock has no checksum"
+OLDER = "the state of the flush before the newest, said to be cut off"
+UNNAMED = "export: missing, and only the sentence on the index says so"
+UNLISTED = "list: missing, and only the sentence on the index says so"
+NOT_FOUND = "cat: not found, and only the sentence on the index says so"
+LISTED = "list: another entry, and only the sentence on the index says so"
+UNCHECKED = "wrong in a file that is named as not checked"
 LIMITED = "the size it claims is past the limit of the output"
-RECIPES = (UNNAMED, UNLISTED, LISTED, UNVERIFIED)  # said to be damaged, but worth a look
+RECIPES = (UNNAMED, UNLISTED, NOT_FOUND, LISTED, UNCHECKED)  # said to be damaged, but worth a look
+
+# Rows whose superblock has no checksum, so that another field in it cannot be seen. By decision nothing is said of a missing
+# checksum, as on Linux (docs/agents/decisions.md, 2026-12-30). Only for a bit that was changed in the superblock itself.
+NO_CHECKSUM = ("v1.37-empty",)
+FIELD = "show-super: another field in a superblock without a checksum (%s)" % ", ".join(NO_CHECKSUM)
 
 Task = collections.namedtuple("Task", "number seed name how")  # number: which image file of the row is damaged
 Result = collections.namedtuple("Result", "task verdict failures undecided example runs peak")
@@ -160,6 +163,14 @@ def no_checksum(path):
         return superblock.csum_type(f.read(superblock.SB_OFFSET + superblock.SB_FIELDS), superblock.SB_OFFSET) == 0
 
 
+def superblock_of(path):
+    """The byte range of each copy of the superblock of the image @path: without a checksum any of them may be read."""
+    with open(path, "rb") as f:
+        data = f.read(superblock.SB_OFFSET + superblock.SB_FIELDS)
+    size = superblock.length(data, superblock.SB_OFFSET)
+    return [(at, at + size) for at in superblock.offsets(data)]
+
+
 def seconds(mtime):
     return int(mtime.partition(".")[0])
 
@@ -176,16 +187,15 @@ def spoken(text):
     each beginning of a line up to one counts."""
     out = collections.defaultdict(set)
     for what, rest in SAID.findall(text):
-        what = FOLDER if check.FOLDER_ONLY in rest else what.decode()
         for end in re.finditer(rb": ", rest):
-            out[check.plain(rest[:end.start()])].add(what)
+            out[check.plain(rest[:end.start()])].add(what.decode())
     return out
 
 
 def missing_is_said(says, path):
     """Whether bcm @says that @path, or a folder it is in, is not all there."""
     while True:
-        if says.get(path, set()) - {NOTE, FOLDER}:
+        if says.get(path, set()) - set(check.UNCHECKED):
             return True
         if not path:
             return False
@@ -237,7 +247,7 @@ class Target:
         self.subvolumes = check.subvolumes(bundle.read(entry["ops"]) if entry["ops"] else b"")
         listed = check.without_lost_found(check.listed(self.listing))
         self.truth = {p: dict(e, sha256=data.get(p, "-")) for p, e in listed.items()}
-        self.unchecked = [no_checksum(path) for path in self.images]
+        self.superblocks = [superblock_of(path) if name in NO_CHECKSUM and no_checksum(path) else [] for path in self.images]
         self.journals = [journal(path) for path in self.images] if self.unclean else []
         written = [e for path, ranges in zip(self.images, self.journals) for e in entries(path, ranges)]
         *_, self.before, newest = [None, None] + sorted({seq for seq, flush, _ in written if flush})  # the last two flushes
@@ -321,7 +331,7 @@ class Attack:
         except check.Hang as e:
             self.fail("hang", "run", str(e))
         if not self.failures:
-            verdict = ("undecided" if any(self.undecided[what] for what in (OLDER, NOTED, UNCHECKED)) else
+            verdict = ("undecided" if any(self.undecided[what] for what in (OLDER, FIELD)) else
                        "right" if not any(self.codes) else
                        "refused" if set(self.codes) <= {check.OK, check.OPEN} else "damage said")
         return Result(self.task, verdict, self.failures, self.undecided, self.example, self.reader.asked,
@@ -329,7 +339,7 @@ class Attack:
 
     def older(self, command, a, path, entry):
         """Whether @entry, None if it is missing, can be what @path was before the last changes: a file of the row that
-        is not there yet, or not all of it. The answer @a has to say so: with a note if it is the state of the flush directly
+        is not there yet, or not all of it. The answer @a has to say so: with the words on what was cut off if it is the state of the flush directly
         before the newest one of the undamaged journal, by the number that the engine gives, and then only what this journal
         names first after that flush may be missing; else it has to end with READ. If bcm knows
         of other damage alone, the state can also be newer than the right one, as nothing tells any more which changes in the
@@ -339,7 +349,7 @@ class Attack:
             right = a.code == check.READ
         else:
             replayed = {int(n) for n in REPLAYED.findall(a.err)}
-            right = a.code in (check.OK, check.NOT_FOUND) and UNSAFE in a.err and replayed == {self.target.before} and (
+            right = a.code in (check.OK, check.NOT_FOUND) and check.UNSAFE in a.err and replayed == {self.target.before} and (
                 entry is not None or path in self.target.recent)
         if not self.may_be_older or not right:
             return False
@@ -354,15 +364,42 @@ class Attack:
         if not a or a.code != check.OK or a.out == self.target.super:
             return
         difference = check.first_difference(self.target.super, a.out)
-        if self.target.unchecked[self.task.number] and NO_CHECKSUM in a.err:
-            self.count(UNCHECKED, "show-super", difference.lstrip(": "))
+        if self.task.how[0] == "flip" and touches(self.task.how, self.target.superblocks[self.task.number]):
+            self.count(FIELD, "show-super", difference.lstrip(": "))
         else:
             self.wrong("show-super", a, "not the superblock" + difference)
+
+    def index(self, command, a, lists=None):
+        """The sentence in which the answer @a says that the index is damaged, b"" if it does not. It comes once, in the right
+        words and with exit code READ. After an export with these @lists its number is that of the files which the list names
+        as not checked, and it says that files may be missing if and only if the list says that names or inodes are damaged."""
+        found = check.SENTENCE.findall(a.err)
+        said = found[0] if found else b""
+        count = re.search(rb"(\d+) files? ", said)
+        n = int(count[1]) if count else 0
+        missing = said.endswith(MISSING)
+        if len(found) > 1 or said and said != check.sentence(n, lists is not None, missing):
+            self.wrong(command, a, "other words on the index: %r" % found)
+        if said and a.code != check.READ and not (a.code == check.NOT_FOUND and command == "cat"):
+            self.wrong(command, a, "the index is said to be damaged, but not by the exit code")
+        if check.NOTE.search(a.err):
+            self.wrong(command, a, "a note")
+        if lists is None:
+            return said
+        lines, details = check.unchecked(lists), b"\n".join(check.DETAILS.findall(lists))
+        if n != lines:
+            self.wrong(command, a, "%d files not checked, but %d in the list" % (n, lines))
+        if not said and b"\nfolder not checked: /" in b"\n" + lists:
+            self.wrong(command, a, "a folder not checked, but not a word on the index")
+        if lists and missing != bool(NAMES.search(details)):
+            self.wrong(command, a, "whether files may be missing does not fit the list: %r" % details)
+        return said
 
     def list(self):
         a = self.ask("list", "list", "-R", check.IMAGE)
         if not a:
             return
+        said = self.index("list", a)
         text = re.sub(rb"^(d \d+ \d+ )\S+( lost\+found)$", rb"\1-\2", a.out, flags=re.M) if self.target.empty else a.out
         if text == self.target.listing:
             return
@@ -382,11 +419,15 @@ class Attack:
         elif a.code == check.READ:
             says = spoken(a.err)
             for path in other:
-                if path not in got:
-                    if not missing_is_said(says, path):
-                        self.count(UNLISTED, "list", esc(path))
-                elif not says.get(path, set()) - {NOTE}:
+                if missing_is_said(says, path):
+                    continue
+                if path not in got and said.endswith(MISSING):
+                    self.count(UNLISTED, "list", esc(path))
+                elif path in got and said:
                     self.count(LISTED, "list", esc(path))
+                else:
+                    self.wrong("list", a, "%s: %s, and not a word of it" % (
+                        esc(path), "not right" if path in got else "missing"))
 
     def subvolumes(self):
         a = self.ask("subvolumes", "subvolumes", check.IMAGE)
@@ -403,38 +444,44 @@ class Attack:
             got, lists = check.exported(self.out) if os.path.isdir(self.out) else ({}, b"")
         finally:
             shutil.rmtree(self.out, ignore_errors=True)
-        return a, got, spoken((a.err if a else b"") + b"\n" + lists)
+        said = self.index(command, a, lists) if a else b""
+        return a, got, spoken((a.err if a else b"") + b"\n" + lists), said
 
-    def given(self, command, a, got, says):
-        """That each entry in @got, under its real name, is right, or bcm @says something of it and ends with an error."""
+    def given(self, command, a, got, says, said):
+        """That each entry in @got, under its real name, is right, or that the list names it as not checked, and that this is
+        @said with exit code READ. A file that is known to be damaged ("not read") must not be there."""
         truth = check.copied(self.target.truth)
         for path, entry in sorted(got.items()):
-            want, said = truth.get(path), says.get(path, set())
+            want, named = truth.get(path), says.get(path, set())
             wrong = ["is not in the image"] if want is None else [k for k in manifest.FIELDS if entry[k] != want[k]]
-            named = said - {NOTE}
-            if not wrong or named and a.code not in (check.OK, NAME):  # those two say that the image is good
+            if entry["kind"] == "f" and "not read" in named:
+                self.wrong(command, a, "%s: known to be damaged, but there" % esc(path))
+            elif not wrong:
                 continue
-            if NOTE in said and want and want["kind"] == entry["kind"] == "f" and wrong == ["sha256"]:
-                self.count(NOTED, command, esc(path))
+            elif "not checked" in named or entry["kind"] == "d" and named:
+                if a.code == check.READ and (said or "not read" in named):
+                    self.count(UNCHECKED, command, esc(path))
+                else:
+                    self.wrong(command, a, "%s: %s: named, but not by the exit code" % (esc(path), ", ".join(wrong)))
             elif not self.older(command, a, path, entry):
-                self.wrong(command, a, "%s: %s: %s" % (
-                    esc(path), ", ".join(wrong), "named, but not by the exit code" if named else "not a word of it"))
+                self.wrong(command, a, "%s: %s: not a word of it" % (esc(path), ", ".join(wrong)))
 
     def export(self):
         """The files to ask cat for: some that the export did not give, and some that it gave."""
-        a, got, says = self.exported("export")
+        a, got, says, said = self.exported("export")
         truth = check.copied(self.target.truth)
         if a:
-            self.given("export", a, got, says)
+            self.given("export", a, got, says, said)
             for path in sorted(set(truth) - set(got)):
                 if missing_is_said(says, path):
                     if a.code == check.OK and truth[path]["kind"] not in check.SPECIAL:
                         self.wrong("export", a, "%s: missing" % esc(path))
                 elif self.older("export", a, path, None):
                     pass
-                elif a.code in SAYS_DAMAGE + (TOO_BIG,):
-                    if a.code == check.READ:
-                        self.count(UNNAMED, "export", esc(path))
+                elif a.code in (check.OPEN, TOO_BIG):
+                    pass
+                elif a.code == check.READ and said.endswith(MISSING):
+                    self.count(UNNAMED, "export", esc(path))
                 else:
                     self.wrong("export", a, "%s: missing without a word" % esc(path))
         files = sorted(p for p, e in truth.items() if e["kind"] == "f")
@@ -444,38 +491,45 @@ class Attack:
         for path in files:
             a = self.ask("cat", "cat", check.IMAGE, esc(path))
             want = self.target.truth[path]
-            if a and a.code == check.NOT_FOUND and not self.older("cat", a, path, None):
-                self.wrong("cat", a, "%s: it is in the image" % esc(path))
-            if not a or a.code != check.OK or a.sha256 == want["sha256"]:
+            if not a:
                 continue
-            if a.size == want["size"] and NOTE in spoken(a.err).get(path, set()):
-                self.count(NOTED, "cat", esc(path))
-            elif not self.older("cat", a, path, dict(want, size=a.size, sha256=a.sha256)):
+            said = self.index("cat", a)
+            if a.code == check.NOT_FOUND and said.endswith(MISSING):
+                self.count(NOT_FOUND, "cat", esc(path))
+            elif a.code == check.NOT_FOUND and not self.older("cat", a, path, None):
+                self.wrong("cat", a, "%s: it is in the image" % esc(path))
+            if a.sha256 == want["sha256"] or a.code not in (check.OK, check.READ):
+                continue
+            if a.code == check.READ and (said or not self.whole(a)):
+                continue
+            if not self.older("cat", a, path, dict(want, size=a.size, sha256=a.sha256)):
                 self.wrong("cat", a, "%s: other content, %d bytes" % (esc(path), a.size))
+
+    @staticmethod
+    def whole(a):
+        """Whether cat has nothing to say against the file: that some of it cannot be read, or is damaged."""
+        return not re.search(rb"^bcm: (?!The newest changes).*(?:damaged|unreadable|reading|EIO)", a.err, re.M)
 
     def rescue(self):
         """What is saved has a name that says so, and is named; under a real name it must be right."""
-        a, got, says = self.exported("rescue", "--rescue")
+        a, got, says, said = self.exported("rescue", "--rescue")
         if not a:
             return
-        saved = {p for p, e in got.items() if e["kind"] != "d" and re.search(rb"\.(incomplete|unverified)", p.rpartition(b"/")[2])
+        saved = {p for p, e in got.items() if e["kind"] != "d" and re.search(rb"\.incomplete", p.rpartition(b"/")[2])
                  and p not in self.target.truth}
         folders = {p for p, e in got.items() if e["kind"] == "d" and p in self.target.truth}  # for what is saved in them
-        self.given("rescue", a, {p: e for p, e in got.items() if p not in saved | folders}, says)
+        self.given("rescue", a, {p: e for p, e in got.items() if p not in saved | folders}, says, said)
         if saved and a.code == check.OK:
             self.wrong("rescue", a, "%d files saved from an image that is not said to be damaged" % len(saved))
         text = check.plain(a.err) + b"".join(says)
-        good = {check.unverified(p): e["sha256"] for p, e in self.target.truth.items()}
         for path in sorted(saved):
             if path.rpartition(b"/")[2] not in text and not self.is_said(says, path):
                 self.wrong("rescue", a, "%s: saved without a word" % esc(path))
-            if path in good and good[path] != got[path]["sha256"]:
-                self.count(UNVERIFIED, "rescue", esc(path))
 
     @staticmethod
     def is_said(says, saved):
         """Whether bcm @says something of the file that was @saved under another name."""
-        return any(re.sub(rb"\.(incomplete|unverified)(-\d+)?", b"", saved) == p for p in says)
+        return any(re.sub(rb"\.incomplete(-\d+)?", b"", saved) == p for p in says)
 
 
 def attack(target, task, program, limit, memory, directory):

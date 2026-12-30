@@ -40,21 +40,21 @@ SUBVOLUMES = {
              "8 ro,snapshot,deleted 6 0 (a remark)\n"}
 LAST_WORDS = {
     "parts": "damaged file* saved as NAME.incomplete", "skipped": "damaged file* skipped",
-    "unsure_parts": "file* saved with .unverified in the name", "unsure": "file* skipped that cannot be verified",
-    "doubted": "folder* that may hold more files than were found",
-    "folders": "folder* whose mode and time cannot be verified", "left_out": "good file* left out: --rescue --all"}
-# The row trust with its damage, as a right answer has it. What `list` refuses, and what `cat` is asked there:
-REFUSED = ["names/to-file", "names/to-folder", "names/to-subvolume", "kinds/file-as-folder", "kinds/file-as-link",
-           "kinds/folder-as-file", "kinds/link-as-file", "links/a/lost", "text/gone", "text/longer"]
-REFUSED_CATS = ["names/to-file", "names/to-folder/inside.txt", "names/to-subvolume/empty", "kinds/file-as-folder",
-                "kinds/file-as-link", "kinds/folder-as-file/inside.txt", "links/a/lost"]
-CUT = ["cut/truncated.bin", "cut/inserted.bin", "cut/collapsed.bin"]
-# the name of what is saved, and whose data it has
-SAVED = [("names/to-file.incomplete", "names/good.txt"), ("kinds/file-as-folder.incomplete", "kinds/file-as-folder"),
-         ("kinds/file-as-link.incomplete", "kinds/file-as-link"), ("links/a/lost.incomplete", "links/a/lost"),
-         ("kinds/folder-as-file/inside.unverified.txt", "kinds/folder-as-file/inside.txt")]
+    "left_out": "good file* left out: --rescue --all"}
+# The row trust with its damage, as a right answer has it: what is refused, what is given but cannot be checked, and the folders
+UNREAD = ["text/gone", "text/longer"]
+UNSURE = ["kinds/file-as-folder", "kinds/file-as-link", "kinds/folder-as-file/inside.txt", "kinds/link-as-file", "links/a/lost",
+          "names/to-file"]
+UNSURE_FOLDERS = ["kinds/folder-as-file", "names/to-folder", "names/to-subvolume"]
+CUT = ["cut/inserted.bin", "cut/collapsed.bin"]
+TRUNCATED, TRUNCATED_TO = "cut/truncated.bin", 5000
 NODE = ["many/d06/f48.txt", "many/d06/f49.txt"] + [
     p for d in ("07", "08", "09") for p in ["many/d" + d] + ["many/d%s/f%02d.txt" % (d, i) for i in range(50)]]
+
+
+def index(files=0, copied=False, missing=False):
+    return "bcm: %s\n" % check.sentence(files, copied, missing).decode()
+
 
 # (what is tried, row, the lie, the failure it must give). Together they try each comparison of check.py.
 LIES = [
@@ -63,13 +63,21 @@ LIES = [
     ("super: exit code", "v1.40-plain", {"command": "show-super", "code": 6}, "show-super: exit 6 instead of 0"),
     ("super of a refused image", "future-major", {"command": "show-super", "code": 6}, "refusal: show-super: not as on Linux"),
     ("list: exit code", "v1.40-plain", {"command": "list", "code": 6}, "list: exit 6 instead of 0"),
-    ("a note on a row that was shut down", "v1.40-plain", {"command": "list", "more": "bcm: note: %s.\n" % check.UNSAFE.decode()},
-     "v1.40-plain: list: it was shut down, but bcm says: This disk was not removed safely"),
-    ("the same on a damaged row", "cut-off-clean", {"command": "cat", "more": "bcm: note: %s.\n" % check.UNSAFE.decode()},
-     "cut-off-clean: cat: it was shut down, but bcm says: This disk"),
+    ("a note on a row that was shut down", "v1.40-plain", {"command": "list", "more": "bcm: %s\n" % check.UNSAFE.decode()},
+     "v1.40-plain: list: nothing was lost, but bcm says: This disk was not removed safely"),
+    ("the same on a damaged row", "cut-off-clean", {"command": "cat", "more": "bcm: %s\n" % check.UNSAFE.decode()},
+     "cut-off-clean: cat: nothing was lost, but bcm says: This disk"),
     ("an older state of a row that was shut down", "trust",
-     {"command": "subvolumes", "code": 6, "more": "bcm: %s: x\n" % check.OLDER_STATE.decode()},
-     "trust: subvolumes: it was shut down, but bcm says: this is an older state"),
+     {"command": "subvolumes", "code": 6, "more": "bcm: %s\n" % check.OLDER_STATE.decode()},
+     "trust: subvolumes: nothing was lost, but bcm says: The newest changes"),
+    ("a killed fixture lost nothing", "cut-off", {"command": "list", "more": "bcm: %s\n" % check.UNSAFE.decode()},
+     "cut-off: list: nothing was lost, but bcm says: This disk"),
+    ("a mark that is not there", "trust", {"command": "list", "more": "bcm: %s\n" % check.MARKED.decode()},
+     "trust: list: nothing was lost, but bcm says: This disk is marked"),
+    ("a note", "trust", {"command": "cat", "more": "bcm: note: /names/good.txt: x\n"}, "trust: cat: a note"),
+    ("a sound index is said to be damaged: list", "trust", {"command": "list", "more": index()}, "trust: list: the index is sound"),
+    ("the same of cat", "v1.40-plain", {"command": "cat", "more": index(1)}, "v1.40-plain: cat: the index is sound"),
+    ("the same of a row with damaged files", "cut-off", {"command": "list", "more": index()}, "cut-off: list: the index is sound"),
     ("list: an entry is missing", "v1.40-plain", {"command": "list", "out": [r"^[^\n]* modes/readonly\n", ""]},
      "only in image: modes/readonly"),
     ("list: an entry too many", "v1.40-plain", {"command": "list", "out": [r"\Z", "d 0755 0 1.000000000 more\n"]},
@@ -119,7 +127,7 @@ LIES = [
     ("subvolumes: a renamed one", "trust", {"command": "subvolumes", "out": ["in-renamed", "in"]}, "made: line 3"),
     ("list of planned damage: success", "wrong-entries", {"command": "list", "code": 0}, "list: exit 0 instead of 6"),
     ("list of planned damage: one is not named", "wrong-entries", {"command": "list", "err": "bcm: not read: /text/gone: x\n"},
-     "in expected.tsv: not read: names/to-folder"),
+     "in expected.tsv: not read: text/longer"),
     ("list of planned damage: a good one is named", "cut-off", {"command": "list", "err": "bcm: not read: /cut/good.bin: x\n"},
      "wrong answer: cut-off: list: not read: cut/good.bin"),
     ("list of planned damage: a good one is missing", "cut-off-clean",
@@ -127,29 +135,54 @@ LIES = [
     ("list of planned damage: a damaged one is given", "cut-off",
      {"command": "list", "out": [r"\Z", "f 0644 1 1.000000000 cut/inserted.bin\n"]},
      "in expected.tsv: only in image: cut/inserted.bin"),
-    ("list of planned damage: a wrong entry is followed", "wrong-entries",
-     {"command": "list", "out": [r"\Z", "f 0644 1 1.000000000 names/to-file\n"]}, "only in bcm: names/to-file"),
-    ("list of a damaged node: silence", "damaged-inodes", {"command": "list", "err": "damaged"},
-     "list: the damaged btree is not named"),
-    ("list of a damaged node: one is not named", "damaged-inodes", {"command": "list", "unsaid": "/%s: " % NODE[0]},
-     "%d entries in the damaged node are named, not %d" % (check.MAX_NAMED - 1, check.MAX_NAMED)),
-    ("list of a damaged node: another is named", "damaged-inodes",
-     {"command": "list", "more": "bcm: not verified: /cut/good.bin: x\n"}, "list: not verified: cut/good.bin"),
+    ("list of planned damage: a wrong folder is followed", "wrong-entries",
+     {"command": "list", "out": [r"\Z", "f 0644 1 1.000000000 names/to-folder/x\n"]}, "only in bcm: names/to-folder/x"),
+    ("list of a damaged node: silence", "damaged-inodes", {"command": "list", "err": ""},
+     "list: of the index it says nothing, not"),
+    ("list of a damaged node: another number", "damaged-inodes", {"command": "list", "err": index(151, missing=True)},
+     "list: of the index it says"),
+    ("list of a damaged node: twice", "damaged-inodes", {"command": "list", "more": index(152, missing=True)},
+     "list: of the index it says"),
+    ("list of a damaged node: files may be missing, unsaid", "damaged-inodes", {"command": "list", "err": index(152)},
+     "list: of the index it says"),
+    ("list of planned damage: files may be missing, for nothing", "wrong-entries",
+     {"command": "list", "unsaid": "index is damaged", "more": index(5, missing=True)}, "list: of the index it says"),
+    ("list of planned damage: the index", "wrong-entries", {"command": "list", "unsaid": "index is damaged"},
+     "list: of the index it says nothing"),
+    ("list of a damaged node: a file is named", "damaged-inodes",
+     {"command": "list", "more": "bcm: not checked: /cut/good.bin: x\n"}, "list: not checked: cut/good.bin"),
     ("list of a damaged node: another mode", "damaged-inodes",
      {"command": "list", "out": [r"0755(?=[^\n]* many/d06$)", "0754"]}, "many/d06: perm image 0755, bcm 0754"),
     ("cat of a wrong entry", "wrong-entries", {"command": "cat", "args": "names/to-file$", "code": 0, "out": [r"\Z", "x"]},
      "cat: names/to-file: exit 0, other content"),
     ("cat of a wrong entry, another code", "wrong-entries", {"command": "cat", "args": "names/to-file$", "code": 5},
-     "cat: names/to-file: exit 5, no output"),
-    ("cat of a file that was cut off: success", "cut-off", {"command": "cat", "args": "truncated", "code": 0},
-     "in expected.tsv: cut/truncated.bin: exit 6, right content"),
-    ("cat of a file that was cut off: content", "cut-off", {"command": "cat", "args": "truncated", "out": [r"\Z", "x"]},
-     "cut/truncated.bin: exit 6, other content"),
+     "cat: names/to-file: exit 5, other content"),
+    ("cat of a wrong entry, not a word", "wrong-entries", {"command": "cat", "args": "names/to-file$", "err": "x"},
+     "cat: of the index it says nothing"),
+    ("cat of a wrong entry, more than one", "wrong-entries", {"command": "cat", "args": "names/to-file$", "err": index(2)},
+     "cat: of the index it says"),
+    ("cat of a file that was cut off: success", "cut-off", {"command": "cat", "args": "inserted", "code": 0},
+     "in expected.tsv: cut/inserted.bin: exit 6, right content"),
+    ("cat of a file that was cut off: content", "cut-off", {"command": "cat", "args": "inserted", "out": [r"\Z", "x"]},
+     "cut/inserted.bin: exit 6, other content"),
+    ("cat of a truncated file: code", "cut-off", {"command": "cat", "args": "truncated", "code": 6},
+     "wrong answer: cut-off: cat: cut/truncated.bin: exit 6, other content"),
+    ("cat of a truncated file: content", "cut-off", {"command": "cat", "args": "truncated", "out": [r"\Z", "x"]},
+     "wrong answer: cut-off: cat: cut/truncated.bin: exit 0, other content"),
+    ("list of a truncated file: its old size", "cut-off-clean",
+     {"command": "list", "out": [r"5000(?= \S+ cut/truncated.bin$)", "40027"]},
+     "in expected.tsv: cut/truncated.bin: size image 40027, bcm 5000"),
     ("cat of a good file beside: code", "cut-off", {"command": "cat", "args": "many/", "code": 6}, ": exit 6, right content"),
     ("cat of a good file beside: content", "damaged-inodes", {"command": "cat", "args": "many/d0[^67]", "out": [r"\Z", "x"]},
      ": exit 0, other content"),
     ("cat of a file in the damaged node: success", "damaged-inodes", {"command": "cat", "args": "many/d07", "code": 0},
      ": exit 0, right content"),
+    ("cat of a file in the damaged node: not a word", "damaged-inodes", {"command": "cat", "args": "many/d07", "err": "x"},
+     "cat: of the index it says nothing"),
+    ("cat of a good file beside: the index", "damaged-inodes", {"command": "cat", "args": "cut/", "more": index()},
+     "exit 0, but the index is said to be damaged"),
+    ("cat of no such file, in a damaged node", "damaged-inodes", {"command": "cat", "args": "/no such/file", "code": 6},
+     "cat: exit 6 instead of 5"),
     ("no passphrase", "encrypted", {"command": "list", "code": 0}, "passphrase: no passphrase: exit 0"),
     ("the passphrase is printed", "encrypted", {"command": "list", "err": rows.PASSPHRASE.decode()},
      "passphrase: no passphrase: it was printed"),
@@ -192,39 +225,68 @@ EXPORT_LIES = [
     ("planned damage: success", "wrong-entries", {"code": 0}, "export: exit 0 instead of 6"),
     ("planned damage: a damaged file is there", "cut-off", {"tree": [["write", "cut/inserted.bin", ""]]},
      "in expected.tsv: missing cut/inserted.bin"),
+    ("a damaged file is there, right and named", "cut-off", {"tree": [["write", "cut/collapsed.bin", "x"]]},
+     "in expected.tsv: missing cut/collapsed.bin"),
     ("planned damage: a wrong entry is followed", "wrong-entries",
      {"tree": [["write", "names/to-folder/inside.txt", ""]]}, "only in bcm: names/to-folder/inside.txt"),
     ("planned damage: silence", "wrong-entries", {"err": "4 special files left out", "unlisted": "."}, "missing without a word: text/gone"),
-    ("a damaged node: a file of it is there", "damaged-inodes", {"tree": [["write", "many/d07/f03.txt", ""]]},
-     "only in bcm: many/d07/f03.txt"),
-    ("a damaged node: a file of it is not named", "damaged-inodes", {"err": "inodes; 4 special files left out", "unlisted": "."},
-     "missing without a word: many/d06/f48.txt"),
-    ("a damaged node: a folder is not named", "damaged-inodes", {"unsaid": "/many/d08: ", "unlisted": "/many/d08: "},
-     "export: does not name as folder not verified: many/d08"),
-    ("a damaged node: a folder is not in the list", "damaged-inodes", {"unlisted": "/many/d08: "},
-     "export: folder not verified: many/d08: not in the list"),
-    ("a damaged node: a folder is not on stderr", "damaged-inodes", {"unsaid": "/many/d08: "},
-     "export: folder not verified: many/d08: not on stderr"),
-    ("a damaged node: the remark on a folder is missing", "damaged-inodes",
-     {"unsaid": "; the mode[^\n]*", "unlisted": "; the mode[^\n]*"}, "does not name as folder not verified: many/d07"),
-    ("a damaged node: a good folder is named", "damaged-inodes",
-     {"more": "bcm: not verified: /many/d05: x; the mode and the time of this folder may be wrong\n"},
-     "wrong answer: damaged-inodes: export: folder not verified: many/d05"),
-    ("a damaged node: the number of folders", "damaged-inodes", {"unsaid": "3 folders whose"},
-     "export: folders not verified: 0 in the last words, not 3"),
-    ("a damaged node: a file is not in the list", "damaged-inodes", {"unlisted": "/many/d09/f49.txt: "},
-     "export: does not name as not verified: many/d09/f49.txt"),
+    ("planned damage: other data in a file not checked", "wrong-entries", {"tree": [["append", "names/to-file", "x"]]},
+     "in expected.tsv: names/to-file: content 7a68538163e30e96"),
+    ("planned damage: one not checked is not named", "wrong-entries", {"unlisted": "/names/to-file: "},
+     "export: of the index it says"),
+    ("the same, and the number fits", "wrong-entries",
+     {"unlisted": "/names/to-file: ", "unsaid": "index is damaged", "more": index(5, True)},
+     "in expected.tsv: not checked: names/to-file"),
+    ("planned damage: files may be missing, for nothing", "wrong-entries",
+     {"unsaid": "index is damaged", "more": index(6, True, True)}, "export: of the index it says"),
+    ("planned damage: a part of the index", "wrong-entries", {"list": "Damaged parts of the index: btrees: inodes\n"},
+     "export: the list says of the index"),
+    ("a damaged node: other data", "damaged-inodes", {"tree": [["append", "many/d07/f03.txt", "x"]]},
+     "export: many/d07/f03.txt: sha256 image"),
+    ("a damaged node: a file of it is missing", "damaged-inodes", {"tree": [["unlink unseen", "many/d07/f03.txt"]]},
+     "export: missing many/d07/f03.txt"),
+    ("a damaged node: not a word", "damaged-inodes", {"unsaid": "index is damaged"}, "export: of the index it says nothing"),
+    ("a damaged node: another number", "damaged-inodes", {"unsaid": "index is damaged", "more": index(151, True, True)},
+     "export: of the index it says"),
+    ("a damaged node: files may be missing, unsaid", "damaged-inodes",
+     {"unsaid": "index is damaged", "more": index(152, True)}, "export: of the index it says"),
+    ("a damaged node: a file is not in the list", "damaged-inodes",
+     {"unlisted": "/many/d09/f49.txt: ", "unsaid": "index is damaged", "more": index(151, True, True)},
+     "export: does not name as not checked: many/d09/f49.txt"),
+    ("a damaged node: a good file is in the list", "damaged-inodes",
+     {"list": "not checked: /cut/good.bin: x\n", "unsaid": "index is damaged", "more": index(153, True, True)},
+     "export: not checked: cut/good.bin"),
+    ("a damaged node: a file is named on stderr", "damaged-inodes", {"more": "bcm: not checked: /many/d07/f03.txt: x\n"},
+     "export: not checked: many/d07/f03.txt: on stderr"),
+    ("a damaged node: a folder is not named", "damaged-inodes", {"unlisted": "/many/d08: "},
+     "export: does not name as folder not checked: many/d08"),
+    ("a damaged node: a good folder is named", "damaged-inodes", {"list": "folder not checked: /many/d05: x\n"},
+     "wrong answer: damaged-inodes: export: folder not checked: many/d05"),
+    ("a damaged node: which part is not in the list", "damaged-inodes", {"unlisted": "Damaged parts"},
+     "export: the list says of the index"),
     ("planned damage: another verdict", "wrong-entries",
-     {"unsaid": "not read: /links/a/lost: ", "more": "bcm: not verified: /links/a/lost: x\n"},
-     "wrong answer: wrong-entries: export: not verified: links/a/lost"),
-    ("planned damage: the number of files", "cut-off", {"unsaid": "3 damaged files"},
-     "export: damaged files skipped: 0 in the last words, not 3"),
+     {"unlisted": "/links/a/lost: ", "more": "bcm: not read: /links/a/lost: x\n"},
+     "wrong answer: wrong-entries: export: not read: links/a/lost"),
+    ("planned damage: the number of files", "cut-off", {"unsaid": "2 damaged files"},
+     "export: damaged files skipped: 0 in the last words, not 2"),
+    ("planned damage: a truncated file is not cut", "cut-off", {"tree": [["append", "cut/truncated.bin", "x"]]},
+     "wrong answer: cut-off: export: cut/truncated.bin: size image 40027, bcm 5001"),
+    ("a healthy image: the index", "trust", {"more": index()}, "trust: export: the index is sound"),
+    ("a healthy image: exit 6", "trust", {"code": 6}, "trust: export: exit 6 instead of 0"),
+    ("a healthy image: a file in the list", "trust", {"list": "not checked: /names/good.txt: x\n"},
+     "trust: export: not checked: names/good.txt"),
+    ("another healthy image: a file in the list", "v1.40-plain", {"list": "not checked: /modes/readonly: x\n"},
+     "v1.40-plain: export: not checked: modes/readonly"),
+    ("another healthy image: a folder in the list", "v1.40-plain", {"list": "folder not checked: /modes: x\n"},
+     "v1.40-plain: export: folder not checked: modes"),
+    ("a damaged image: a good file in the list", "damaged-dirent", {"list": "not read: /mixed/file-3.txt: x\n"},
+     "damaged-dirent: export: not read: mixed/file-3.txt"),
     ("a healthy image: a file is named", "trust", {"more": "bcm: not read: /names/good.txt: x\n"},
      "wrong answer: trust: export: not read: names/good.txt"),
     ("a special file is not named", "trust", {"unsaid": "/nodes/char: "}, "does not name as not supported: nodes/char"),
     ("the number of files", "v1.40-plain", {"unsaid": "files copied"}, "export: files copied: 0 in the last words"),
     ("the number of links", "symlinks", {"unsaid": "links copied"}, "export: links copied: 0 in the last words"),
-    ("a note about a good file", "v1.40-plain", {"more": "bcm: note: /modes/readonly: x\n"}, "export: a note about a good file"),
+    ("a note about a good file", "v1.40-plain", {"more": "bcm: note: /modes/readonly: x\n"}, "v1.40-plain: export: a note"),
     ("a damaged node: a good file is missing", "damaged-inodes",
      {"tree": [["unlink unseen", "many/d05/f00.txt"]]},
      "export: missing many/d05/f00.txt"),
@@ -234,25 +296,24 @@ RESCUE_LIES = [
     ("a healthy image: a file is saved", "trust", {"tree": [["write", "x.incomplete", "x"]]},
      "rescue: x.incomplete: other data"),
     ("success", "cut-off", {"code": 0}, "rescue: exit 0 instead of 6"),
-    ("one is not saved", "wrong-entries", {"tree": [["unlink", "links/a/lost.incomplete"]]},
-     "in expected.tsv: links/a/lost.incomplete: the data of links/a/lost"),
+    ("one is not saved", "cut-off", {"tree": [["unlink", "cut/inserted.bin.incomplete"]]},
+     "in expected.tsv: cut/inserted.bin.incomplete: the data of cut/inserted.bin"),
     ("other data", "cut-off-clean", {"tree": [["append", "cut/inserted.bin.incomplete", "x"]]},
      "rescue: cut/inserted.bin.incomplete: other data"),
     ("the name of a good file", "cut-off", {"tree": [["rename", "cut/inserted.bin.incomplete", "inserted.bin"]]},
      "rescue: cut/inserted.bin: the data of cut/inserted.bin"),
     ("silence", "cut-off", {"err": "", "unlisted": "."}, "saved without a word: cut/inserted.bin.incomplete"),
     ("an empty folder", "cut-off", {"tree": [["mkdir", "names"]]}, "rescue: an empty folder: names"),
-    ("a file of a damaged node is not saved", "damaged-inodes", {"tree": [["unlink", "many/d07/f03.unverified.txt"]]},
-     "rescue: not saved: many/d07/f03.txt"),
-    ("a file of a damaged node has another's data", "damaged-inodes",
-     {"tree": [["rename", "many/d07/f03.unverified.txt", "f04.unverified.txt"]]},
-     "rescue: many/d07/f04.unverified.txt: the data of many/d07/f03.txt"),
-    ("a folder of a damaged node is not named", "damaged-inodes", {"unsaid": "/many/d08: ", "unlisted": "/many/d08: "},
-     "rescue: does not name as folder not verified: many/d08"),
+    ("a file of a damaged node is saved", "damaged-inodes", {"tree": [["write", "f03.unverified.txt", "x"]]},
+     "rescue: f03.unverified.txt: other data"),
+    ("a folder of a damaged node is not named", "damaged-inodes", {"unlisted": "/many/d08: "},
+     "rescue: does not name as folder not checked: many/d08"),
+    ("files that are not there are counted", "damaged-inodes", {"unsaid": "index is damaged", "more": index(152, True, True)},
+     "rescue: of the index it says"),
     ("one is not in the list", "cut-off", {"unlisted": "/cut/inserted.bin: "},
      "rescue: not read: cut/inserted.bin: not in the list"),
-    ("the number of what is saved", "cut-off", {"unsaid": "3 damaged files"},
-     "rescue: damaged files saved: 0 in the last words, not 3"),
+    ("the number of what is saved", "cut-off", {"unsaid": "2 damaged files"},
+     "rescue: damaged files saved: 0 in the last words, not 2"),
     ("the number of what is left out", "trust", {"unsaid": "good files left out"},
      "rescue: good files left out: 0 in the last words"),
     ("a write to the image", "trust", {"write": 1}, "image changed: trust: export: trust.img"),
@@ -261,6 +322,9 @@ RESCUE_LIES = [
 FIRST = r"[^\n]* modes/readonly\n"
 GONE = {"command": "export", "tree": [READONLY, ["unlink unseen", "modes/readonly"]]}
 ENDED = "bcm: Export finished with errors.\n"
+PARTS = "Damaged parts of the index: btrees: %s\n"
+WRONG = {"command": "export", "code": 6, "tree": [READONLY, ["append", "modes/readonly", "x"]]}
+DOUBTED = dict(WRONG, err=ENDED + index(1, True), list="not supported: /special-fifo: x\nnot checked: /modes/readonly: x\n")
 SAVED_ONE = {"command": "rescue", "tree": [["write", "x.incomplete", "x"]]}
 HOSTILE_LIES = [
     ("a crash", "v1.40-plain", [{"command": "list", "crash": 1}], "crash: v1.40-plain, image 0, seed "),
@@ -282,15 +346,40 @@ HOSTILE_LIES = [
      "special-fifo: missing without a word"),
     ("another file is named", "v1.40-plain", [dict(GONE, code=7, more="bcm: not read: /modes/readonly2: x\n")],
      "export: exit 7: modes/readonly: missing without a word"),
-    ("wrong data, exit 6 but not named", "v1.40-plain",
-     [{"command": "export", "code": 6, "err": ENDED, "tree": [READONLY, ["append", "modes/readonly", "x"]]}],
+    ("a file is missing, and only the exit code says so", "v1.40-plain", [dict(GONE, code=6, err=ENDED)],
+     "export: exit 6: modes/readonly: missing without a word"),
+    ("the same, but not that files may be missing", "v1.40-plain", [dict(GONE, code=6, err=ENDED + index())],
+     "export: exit 6: modes/readonly: missing without a word"),
+    ("files may be missing, but the list names another part", "v1.40-plain",
+     [dict(GONE, code=6, err=ENDED + index(missing=True), list=PARTS % "extents")], "whether files may be missing does not fit"),
+    ("the list names inodes, and not that files may be missing", "v1.40-plain",
+     [{"command": "export", "code": 6, "err": ENDED + index(), "list": PARTS % "inodes"}], "whether files may be missing does not"),
+    ("wrong data, exit 6 but not named", "v1.40-plain", [dict(WRONG, err=ENDED + index())],
      "export: exit 6: modes/readonly: perm, size, mtime, sha256: not a word of it"),
-    ("wrong data, named, exit 0", "v1.40-plain",
-     [{"command": "export", "more": "bcm: not verified: /modes/readonly: x\n", "tree": [READONLY, ["append", "modes/readonly", "x"]]}],
+    ("wrong data, not checked, exit 0", "v1.40-plain", [dict(DOUBTED, code=0)],
      "export: exit 0: modes/readonly: perm, size, mtime, sha256: named, but not by the exit code"),
-    ("a note is no excuse for a wrong size", "v1.40-plain",
-     [{"command": "export", "more": "bcm: note: /modes/readonly: x\n", "tree": [READONLY, ["append", "modes/readonly", "x"]]}],
-     "modes/readonly: perm, size, mtime, sha256: not a word of it"),
+    ("wrong data, not checked, without the sentence", "v1.40-plain", [dict(DOUBTED, err=ENDED)],
+     "export: exit 6: modes/readonly: perm, size, mtime, sha256: named, but not by the exit code"),
+    ("wrong data, not checked, another number", "v1.40-plain", [dict(DOUBTED, err=ENDED + index(2, True))],
+     "export: exit 6: 2 files not checked, but 1 in the list"),
+    ("wrong data, not checked, other words", "v1.40-plain", [dict(DOUBTED, err=ENDED + index(1))], "other words on the index"),
+    ("wrong data, not checked, said twice", "v1.40-plain", [dict(DOUBTED, err=ENDED + index(1, True) * 2)],
+     "other words on the index"),
+    ("wrong data of a file known to be damaged", "v1.40-plain", [dict(WRONG, err=ENDED, list="not read: /modes/readonly: x\n")],
+     "export: exit 6: modes/readonly: known to be damaged, but there"),
+    ("a folder not checked, without the sentence", "v1.40-plain",
+     [{"command": "export", "code": 6, "err": ENDED, "list": "folder not checked: /modes: x\n"}], "but not a word on the index"),
+    ("the index of a listing, exit 0", "v1.40-plain", [{"command": "list", "more": index()}], "but not by the exit code"),
+    ("the index of cat, exit 0", "v1.40-plain", [{"command": "cat", "more": index(1)}], "but not by the exit code"),
+    ("a note", "v1.40-plain", [{"command": "cat", "more": "bcm: note: /x: y\n"}], "cat: exit 0: a note"),
+    ("cat: wrong data, exit 6, not a word", "v1.40-plain", [{"command": "cat", "code": 6, "err": "x\n", "out": [r"\Z", "x"]}],
+     "cat: exit 6: d0/d1/d2/d3/f0.txt: other content"),
+    ("cat: not found, not that files may be missing", "v1.40-plain", [{"command": "cat", "code": 5, "err": index()}],
+     "it is in the image"),
+    ("list: exit 6, another entry, not a word", "v1.40-plain",
+     [{"command": "list", "code": 6, "err": "x", "out": ["-> nowhere", "-> x"]}], "not right, and not a word of it"),
+    ("list: exit 6, an entry is missing, not a word", "v1.40-plain",
+     [{"command": "list", "code": 6, "err": index(), "out": [r"^" + FIRST, ""]}], "modes/readonly: missing, and not a word of it"),
     ("a file too many", "v1.40-plain", [{"command": "export", "code": 6, "err": ENDED, "tree": [["write", "more", ""]]}],
      "export: exit 6: more: is not in the image: not a word of it"),
     ("no last words", "v1.40-plain", [{"command": "export", "code": 6, "err": "bcm: /: EIO\n"}], "export: exit 6: no last words"),
@@ -305,37 +394,31 @@ HOSTILE_LIES = [
 # What is no failure: the lies, and what is said of them
 OLDER_LIES = [{"command": "list", "out": [r"^f[^\n]*\n", ""]}, {"command": "cat", "out": [r"\A.*\Z", ""]},
               {"command": "export", "tree": [["unlink unseen", "d0/f00000"]]}]
-OLDER_WORDS = {"code": 6, "more": "bcm: %s: x\n" % check.OLDER_STATE.decode()}
-NOTED = "bcm: %s\n" % hostile.UNSAFE.decode()
+OLDER_WORDS = {"code": 6, "more": "bcm: %s\n" % check.OLDER_STATE.decode()}
+CUT_SHORT = "bcm: %s\n" % check.UNSAFE.decode()
 REPLAYED = "journal read done, replaying entries 3-%d (unflushed 5-8)\n"
-ONE_BACK = REPLAYED % 4 + NOTED  # the tests say that 4 is the flush before the newest
+ONE_BACK = REPLAYED % 4 + CUT_SHORT  # the tests say that 4 is the flush before the newest
 HOSTILE_TRUTHS = [
     ("all is refused", "v1.40-plain", [{"command": c, "code": 4, "err": "x", "out": [r"\A.*\Z", ""]} for c in (
         "show-super", "list", "subvolumes", "cat", "export", "rescue")], "of memory: refused 1"),
     ("a file is missing and named", "v1.40-plain", [dict(GONE, code=6, more="bcm: not read: /modes/readonly: a: b\n")],
      "of memory: damage said 1"),
     ("its folder is named", "v1.40-plain", [dict(GONE, code=6, more="bcm: not read: /modes: x\n")], "of memory: damage said 1"),
-    ("a file is missing, and only the exit code says so", "v1.40-plain", [dict(GONE, code=6, err=ENDED)],
+    ("a file is missing, and files may be", "v1.40-plain",
+     [dict(GONE, code=6, err=ENDED + index(missing=True), list=PARTS % "extents, inodes")],
      "not decided: %s: 2 times in 1 variants, first in: v1.40-plain, image 0" % hostile.UNNAMED),
-    ("a listing with exit 6", "v1.40-plain", [{"command": "list", "code": 6, "err": "x", "out": ["-> nowhere", "-> x"]}],
-     "not decided: " + hostile.LISTED),
-    ("an entry is missing in a listing with exit 6", "v1.40-plain",
-     [{"command": "list", "code": 6, "err": "x", "out": [r"^" + FIRST, ""]}],
+    ("wrong data in a file not checked", "v1.40-plain", [DOUBTED], "not decided: %s: 1 times" % hostile.UNCHECKED),
+    ("a listing of a damaged index", "v1.40-plain",
+     [{"command": "list", "code": 6, "err": index(3), "out": ["-> nowhere", "-> x"]}], "not decided: " + hostile.LISTED),
+    ("an entry is missing in a listing of a damaged index", "v1.40-plain",
+     [{"command": "list", "code": 6, "err": index(missing=True), "out": [r"^" + FIRST, ""]}],
      "not decided: %s: 1 times in 1 variants" % hostile.UNLISTED),
+    ("not found, and files may be missing", "v1.40-plain", [{"command": "cat", "code": 5, "err": index(missing=True)}],
+     "not decided: %s: 2 times" % hostile.NOT_FOUND),
     ("a missing entry of a listing is named", "v1.40-plain",
      [{"command": "list", "code": 6, "err": "bcm: not read: /modes: x\n", "out": [r"^" + FIRST, ""]}], "of memory: damage said 1"),
-    ("other data under a name that says so", "v1.40-plain",
-     [{"command": "rescue", "code": 6, "err": ENDED,
-       "tree": [["mkdir", "modes"], ["write", "modes/readonly.unverified", "x"]],
-       "more": "bcm: not verified: /modes/readonly: x\n"}], "not decided: " + hostile.UNVERIFIED),
-    ("a wrong entry of a listing is named", "v1.40-plain",
-     [{"command": "list", "code": 6, "err": "bcm: not verified: /modes/readonly: x\n",
-       "out": [r"0444(?= " + FIRST + ")", "0445"]}], "of memory: damage said 1"),
     ("a size past the limit", "v1.40-plain", [{"command": "cat", "code": 8, "err": "x", "out": [r"\A.*\Z", ""]}],
      "not decided: %s: 2 times" % hostile.LIMITED),
-    ("a note", "v1.40-plain", [{"command": "cat", "args": "f0.txt", "out": [r"\A.", "?"],
-                                "more": "bcm: note: /d0/d1/d2/d3/f0.txt: x\n"}],
-     "not decided: %s: 1 times" % hostile.NOTED),
 ]
 
 
@@ -451,6 +534,7 @@ class Test(unittest.TestCase):
             "says": GHOST if damaged else check.ACCEPTED[name].decode() + "\n" if name in check.ACCEPTED else "",
             "refusal": refusal and [refusal[0], refusal[1].decode()],
             "casefold": name == "casefold",
+            "details": "", "says_cat": "",
             "subvolumes": SUBVOLUMES.get(name, "1 - 0 0 /\n"),
             "cats": {}, "export": None, "rescue": [], "says_export": "", "says_list": "",
             "saved": "  %d good files left out\n" % sum(e["kind"] in "fl" for e in entries),
@@ -458,8 +542,8 @@ class Test(unittest.TestCase):
                                                          " -> " + e["target"] if e["kind"] == "l" else "") for e in entries),
         }, **planned)))
 
-    @staticmethod
-    def planned(name, entries):
+    @classmethod
+    def planned(cls, name, entries):
         """The answers for a row made from trust, whose listing would have these @entries without the damage."""
         by = {e["path"]: e for e in entries}
 
@@ -481,34 +565,40 @@ class Test(unittest.TestCase):
             return sum(e["kind"] in "fl" for e in left)
 
         if name == "wrong-entries":
-            inside = ["kinds/folder-as-file/inside.txt"]
-            left = [e for e in entries if e["path"] not in REFUSED + inside + ["links/b/lost"]]
-            folders = [dict(LOST, path=p) for p in ("names/to-folder", "names/to-subvolume", "kinds/folder-as-file")]
-            part = {re.sub(r"\.(incomplete|unverified)", "", n): n for n, _ in SAVED}
-            return {"entries": left, "says": lines(REFUSED, "not read"), "export": left + folders, "rescue": saved(SAVED),
-                    "says_export": lines(inside, "not verified") + last(skipped=7, doubted=3, unsure=1),
-                    "saved": lines(REFUSED, "not read", part=part) + lines(inside, "not verified", part=part) +
-                    last(parts=4, skipped=3, unsure_parts=1, doubted=3, left_out=good(left)),
-                    "cats": dict({p: [6, None] for p in REFUSED_CATS}, **{"links/b/lost": [5, None]})}
+            left = [e for e in entries if e["path"] not in UNREAD + ["links/b/lost"]]
+            left += [dict(by["names/good.txt"], path="names/to-file")]
+            left += [dict(LOST, path=p) for p in UNSURE_FOLDERS[1:]]
+            by.update({e["path"]: e for e in left})
+            folders = lines(UNSURE_FOLDERS, "folder not checked")
+            cats = {p: by[p]["sha256"] for p in UNSURE if by[p]["kind"] == "f"}
+            cats.update({"names/to-folder/inside.txt": by["names/folder/inside.txt"]["sha256"],
+                         "names/to-subvolume/empty": check.hashlib.sha256(b"").hexdigest()})
+            return {"entries": left, "says": lines(UNREAD, "not read"), "says_list": index(5), "says_cat": index(1),
+                    "export": [dict(e, perm=0o700) if e["path"] == UNSURE_FOLDERS[0] else e for e in left],
+                    "says_export": lines(UNSURE, "not checked") + folders + last(skipped=2) + index(6, True),
+                    "saved": lines(UNREAD, "not read") + folders + last(skipped=2, left_out=good(left)) + index(),
+                    "cats": dict({p: [6, sha] for p, sha in cats.items()}, **{"links/b/lost": [5, None]})}
         if name == "damaged-inodes":
             by["many/d07"]["perm"] = 0o754
             files = [p for p in NODE if by[p]["kind"] == "f"]
-            left = [e for e in entries if e["path"] not in files]
-            part = {p: p.replace(".txt", ".unverified.txt") for p in files}
-            folders = lines([p for p in NODE if p not in files], "not verified",
-                            "damaged (inodes); the mode and the time of this folder may be wrong")
-            inodes = "btrees: inodes\n"
-            return {"says": inodes, "says_list": lines(NODE, "not verified"), "export": left,
-                    "rescue": saved([(n, p) for p, n in part.items()]),
-                    "says_export": folders + lines(files, "not verified") + last(unsure=len(files), folders=3),
-                    "saved": inodes + folders + lines(files, "not verified", part=part) +
-                    last(unsure_parts=len(files), folders=3, left_out=good(left)),
+            folders = lines([p for p in NODE if p not in files], "folder not checked")
+            return {"says_list": index(len(files), missing=True), "says_cat": index(1, missing=True), "says": "",
+                    "details": "Damaged parts of the index: btrees: inodes\n",
+                    "says_export": folders + lines(files, "not checked") + index(len(files), True, True),
+                    "saved": folders + last(left_out=good(entries)) + index(missing=True),
                     "cats": {p: [6, by[p]["sha256"]] for p in files}}
+        blobs = os.path.join(cls.state, "blobs")
+        with open(os.path.join(blobs, by[TRUNCATED]["sha256"]), "rb") as f:
+            data = f.read(TRUNCATED_TO)
+        sha = check.hashlib.sha256(data).hexdigest()
+        with open(os.path.join(blobs, sha), "wb") as f:
+            f.write(data)
+        by[TRUNCATED].update(size=TRUNCATED_TO, sha256=sha)
         left = [e for e in entries if e["path"] not in CUT]
         part = {p: p + ".incomplete" for p in CUT}
         return {"entries": left, "says": lines(CUT, "not read"), "rescue": saved([(n, p) for p, n in part.items()]),
-                "says_export": last(skipped=3),
-                "saved": lines(CUT, "not read", part=part) + last(parts=3, left_out=good(left)),
+                "says_export": last(skipped=2),
+                "saved": lines(CUT, "not read", part=part) + last(parts=2, left_out=good(left)),
                 "cats": {p: [6, by[p]["sha256"]] for p in CUT}}
 
     def setUp(self):
@@ -575,20 +665,6 @@ class Test(unittest.TestCase):
                 self.lie(dict(lie, command="rescue"))
                 self.assert_fails(failure, self.check_quickly("--row", row, "--export"))
 
-    def test_files_with_equal_data_are_each_their_own(self):
-        """As links with one target are: which of them lie in a damaged node changes with every bundle."""
-        same = [b"kinds/link", b"text/gone", b"text/right"]
-        for own, want in ((b"text/right", b"text/right"), (b"text/other", b"kinds/link"), (None, b"kinds/link")):
-            self.assertEqual(check.whose(same, own), want)
-        self.assertIsNone(check.whose([], b"text/right"))
-
-    def test_names_of_what_cannot_be_verified(self):
-        """As saved_name() in crates/bcm/src/lost.rs gives them."""
-        for name, want in (("a/photo.jpg", "a/photo.unverified.jpg"), (".bashrc", ".bashrc.unverified"),
-                           ("d.x/file", "d.x/file.unverified"), ("x.tar.gz", "x.tar.unverified.gz"),
-                           ("end.", "end..unverified")):
-            self.assertEqual(check.unverified(name.encode()), want.encode())
-
     def test_hang(self):
         self.lie({"command": "subvolumes", "hang": 1})
         self.assert_fails("hang: v1.40-plain: subvolumes: subvolumes",
@@ -601,13 +677,14 @@ class Test(unittest.TestCase):
                 self.lie(dict(lie, command="subvolumes", memory=300))
                 self.assert_fails("memory: v1.40-plain: subvolumes: subvolumes", self.check_quickly("--row", "v1.40-plain"))
 
-    def attack(self, *args, unchecked=False, numbers=(2, 4, 7), named=(7,)):
+    def attack(self, *args, no_checksum=False, numbers=(2, 4, 7), named=(7,)):
         """hostile.py; the images of the tests have no superblock to tell where the journal is, or whether it has a
         checksum. All of the first block is a journal, whose flushes have these @numbers; the entries @named name a file."""
         written = [(n, True, b"f00000" if n in named else b"") for n in numbers]
         with mock.patch.object(hostile, "entries", return_value=written), \
                 mock.patch.object(hostile, "journal", return_value=[(0, check.BLOCK)]), \
-                mock.patch.object(hostile, "no_checksum", return_value=unchecked):
+                mock.patch.object(hostile, "no_checksum", return_value=no_checksum), \
+                mock.patch.object(hostile, "superblock_of", return_value=[(0, check.BLOCK)]):
             return run(self.bundle, self.program, "--limit", LIMIT, *args, program=hostile)
 
     def attack_once(self, row, *args, **how):
@@ -637,7 +714,7 @@ class Test(unittest.TestCase):
                 code, out = self.attack_once(row)
                 self.assertEqual(code, 0, out)
                 self.assertIn(text, out)
-                recipe = any("not decided: " + what in out for what in hostile.RECIPES + (hostile.NOTED,))
+                recipe = any("not decided: " + what in out for what in hostile.RECIPES)
                 self.assertEqual("recipes: " in out, recipe, out)
                 if text.startswith("of memory"):
                     self.assertNotIn("not decided", out)
@@ -657,13 +734,13 @@ class Test(unittest.TestCase):
         newer = {"command": "export", "code": 6, "err": ENDED, "tree": [["touch", "d0", [9, 9]]]}
         self.lie(newer)
         self.assert_fails("export: exit 6: d0: mtime: not a word of it", self.attack_once("unclean"))
-        self.lie(dict(newer, more="bcm: not verified: /d0: x; %s\n" % check.FOLDER_ONLY.decode()))
+        self.lie(dict(newer, err=ENDED + index(), list="folder not checked: /d0: x\n"))
         self.assertEqual(self.attack_once("unclean")[0], 0)
         self.lie(dict(OLDER_WORDS, command="export", tree=[["chmod", "d0/f00000", 0o600]]))
         self.assert_fails("export: exit 6: d0/f00000: perm: not a word of it", self.attack_once("unclean"))
 
     def test_the_state_one_flush_back(self):
-        """With exit code 0 only that, by its number in the journal, and only with the note."""
+        """With exit code 0 only that, by its number in the journal, and only with the words on what was cut off."""
         lies = [dict(lie, more=ONE_BACK) for lie in OLDER_LIES]
         self.lie(*lies)
         code, out = self.attack_once("unclean")
@@ -678,7 +755,7 @@ class Test(unittest.TestCase):
             self.assert_fails("1 entries are not right", self.attack_once("unclean", named=named))
         for lie, failure in zip(OLDER_LIES, ("list: exit 0: 1 entries are not right", "cat: exit 0: ",
                                              "export: exit 0: d0/f00000: missing without a word")):
-            for more in ("", NOTED, REPLAYED % 4, REPLAYED % 2 + NOTED, REPLAYED % 7 + NOTED, ONE_BACK + OLDER_WORDS["more"]):
+            for more in ("", CUT_SHORT, REPLAYED % 4, REPLAYED % 2 + CUT_SHORT, REPLAYED % 7 + CUT_SHORT, ONE_BACK + OLDER_WORDS["more"]):
                 with self.subTest(lie["command"], more=more):
                     self.lie(dict(lie, more=more))
                     self.assert_fails(failure, self.attack_once("unclean"))
@@ -729,7 +806,7 @@ class Test(unittest.TestCase):
 
     def test_a_killed_writer_leaves_an_older_state(self):
         """check.py takes that for right in the row `unclean`, if the exit code says it too."""
-        every = [dict(OLDER_WORDS, command=c) for c in ("list", "subvolumes", "cat", "export")]
+        every = [dict(OLDER_WORDS, command=c, args=r"\A(?!.*/no such)") for c in ("list", "subvolumes", "cat", "export")]
         self.lie(*every)
         code, out = self.check_quickly("--row", "unclean", "--export")
         self.assertEqual(code, 0, out)
@@ -759,19 +836,22 @@ class Test(unittest.TestCase):
         self.assertFalse(hostile.could_be(None, file, 100, path))
 
     def test_a_superblock_without_a_checksum(self):
-        """Another field is no failure only if there is no checksum, and bcm says so."""
+        """Another field is no failure only in a row that NO_CHECKSUM names, without a checksum, and for a bit in there."""
+        row, = hostile.NO_CHECKSUM
         lie = {"command": "show-super", "out": ["Field 7: value", "Field 7: x"]}
-        note = dict(lie, more="bcm: %s, so\n" % hostile.NO_CHECKSUM.decode())
-        self.lie(note)
-        code, out = self.attack_once("v1.40-plain", unchecked=True)
-        self.assertEqual(code, 0, out)
-        self.assertIn("not decided: %s: 1 times in 1 variants" % hostile.UNCHECKED, out)
-        self.assertIn("undecided 1", out)
-        self.assert_fails("not the superblock: line 8", self.attack_once("v1.40-plain"))
         self.lie(lie)
-        self.assert_fails("not the superblock: line 8", self.attack_once("v1.40-plain", unchecked=True))
-        self.lie(note, {"command": "list", "out": [r"^" + FIRST, ""]})
-        self.assert_fails("1 entries are not right", self.attack_once("v1.40-plain", unchecked=True))
+        code, out = self.attack_once(row, no_checksum=True)
+        self.assertEqual(code, 0, out)
+        self.assertIn("not decided: %s: 1 times in 1 variants" % hostile.FIELD, out)
+        self.assertIn("undecided 1", out)
+        self.assert_fails("not the superblock: line 8", self.attack_once(row))
+        self.assert_fails("not the superblock: line 8", self.attack_once("v1.40-plain", no_checksum=True))
+        with mock.patch.object(hostile, "touches", return_value=False):
+            self.assert_fails("not the superblock: line 8", self.attack_once(row, no_checksum=True))
+        self.lie(dict(lie, code=6))
+        self.assert_fails("no message", self.attack_once(row, no_checksum=True))
+        self.lie({"command": "subvolumes", "out": [r"\Z", "2 - 0 0 /x\n"]})
+        self.assert_fails("subvolumes: exit 0: not right", self.attack_once(row, no_checksum=True))
 
     def test_hostile_limits(self):
         self.lie({"command": "list", "hang": 1})

@@ -51,19 +51,22 @@ def export(entries, out):
     return said
 
 
-def write_list(out, text):
-    """The list of what is not there: all @text names, without `bcm: `."""
-    lines = [line[5:] for line in text.splitlines(True) if re.match("bcm: not (read|verified|supported): /", line)]
+def write_list(out, text, details):
+    """The list of what is not there or not checked: all @text names, without `bcm: `, after the @details of the index."""
+    lines = [details] * bool(details) + [
+        line[5:] for line in text.splitlines(True) if re.match("bcm: (folder )?not (read|checked|supported): /", line)]
     if any(not line.startswith("not supported") for line in lines):
         with open(os.path.join(out, "bcm-skipped.txt"), "w", encoding="utf-8") as f:
             f.writelines(lines)
 
 
 def in_short(text):
-    """@text with no more than 100 lines about files of one kind."""
+    """@text with no more than 100 lines about files of one kind, and none about what could not be checked."""
     seen, out = {}, []
     for line in text.splitlines(True):
-        what = "folder" if "of this folder" in line else line[:12]
+        if re.match("bcm: (folder )?not checked: ", line):
+            continue
+        what = line[:12]
         seen[what] = seen.get(what, 0) + (line[:9] == "bcm: not ")
         if seen[what] <= 100:
             out.append(line)
@@ -100,14 +103,15 @@ def answer(command, args, secret):
         return code, row["subvolumes"].encode(), says
     if command == "export":
         text = says + row["says_export"] + export(row["export"] or row["entries"], args[0])
-        write_list(args[0], text)
+        write_list(args[0], text, row["details"])
         return code, b"", in_short(text)
     if command == "rescue":
         export(row["rescue"], args[0])
-        write_list(args[0], row["saved"])
+        write_list(args[0], row["saved"], row["details"])
         return code, b"", in_short(row["saved"]) + FINISHED
     if args[0] in row["cats"]:
         code, sha = row["cats"][args[0]]
+        says = row["says_cat"] or says if code == 6 else "not found"
         if not sha:
             return code, b"", says
         with open(os.path.join(STATE, "blobs", sha), "rb") as f:
@@ -188,6 +192,9 @@ def main():
                 text = cut(lie["unlisted"], f.read())
             with open(path, "w", encoding="utf-8") as f:
                 f.write(text)
+        if "list" in lie:
+            os.makedirs(last, exist_ok=True)
+            write(os.path.join(last, "bcm-skipped.txt"), lie["list"], "a")
         for step, path, *rest in lie.get("tree", []):
             STEPS[step](os.path.join(os.fsencode(last), unescape(path)).rstrip(b"/"), *rest)
         if "write" in lie:

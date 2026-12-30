@@ -57,8 +57,11 @@ COMPOSED, DECOMPOSED = "\u00e9".encode(), "e\u0301".encode()  # two spellings of
 SPECIAL = "pcbs"  # the kinds an export leaves out, and counts
 NOT_READ = re.compile(rb"^bcm: not read: /(.*?): ", re.M)
 # a line of an export that names something: on stderr, or without "bcm: " in the list of what is not there
-NAMED = re.compile(rb"^(?:bcm: )?(not read|not verified|not written|left out|too large|not supported|note): /(.*?): (.*)$", re.M)
-FOLDER_ONLY = b"the mode and the time of this folder may be wrong"  # said of a folder that is made with all in it
+NAMED = re.compile(rb"^(?:bcm: )?(not read|not checked|folder not checked|not written|left out|too large|not supported): /(.*?): (.*)$", re.M)
+UNCHECKED = ("not checked", "folder not checked")  # only in the list; on stderr, one sentence speaks for all of them
+SENTENCE = re.compile(rb"^(?:bcm: )?(Part of the disk's index is damaged.*)$", re.M)  # crates/bcm/src/damage.rs
+DETAILS = re.compile(rb"^Damaged parts of the index: (.*)$", re.M)  # in the list
+NOTE = re.compile(rb"^bcm: note: ", re.M)  # nothing is said of a good file
 MAX_NAMED = 100  # lines of a kind on stderr (crates/bcm/src/report.rs); the list has them all
 # The numbers in the last words of an export (crates/bcm/src/ending.rs), each left out if it is 0
 COUNTS = {
@@ -66,10 +69,7 @@ COUNTS = {
     "links copied": rb"(\d+) links? copied",
     "damaged files skipped": rb"(\d+) damaged files? skipped",
     "damaged files saved": rb"(\d+) damaged files? saved as NAME\.incomplete",
-    "unverified files skipped": rb"(\d+) files? skipped that cannot be verified",
-    "unverified files saved": rb"(\d+) files? saved with \.unverified in",
-    "folders that may hold more": rb"(\d+) folders? that may hold more",
-    "folders not verified": rb"(\d+) folders? whose mode and time cannot be verified",
+    "folders not read to the end": rb"(\d+) folders? that could not be read to (?:its|their) end",
     "good files left out": rb"(\d+) good files? left out",
 }
 DELETED = re.compile(rb"^(\d+ (?:\S+,)?deleted \d+ \d+) .*$", re.M)  # its path is only a remark
@@ -77,8 +77,9 @@ SPECIAL_COUNT = re.compile(rb"\b(\d+) special files? ")
 
 # bcm's exit codes (crates/bcm-core/src/error.rs); any other is a crash
 OK, OPEN, NOT_FOUND, READ = 0, 4, 5, 6
-OLDER_STATE = b"this is an older state of the image"  # crates/bcm/src/damage.rs
-UNSAFE = b"This disk was not removed safely"  # crates/bcm/src/left.rs
+OLDER_STATE = b"The newest changes on this disk are damaged and were left out."  # crates/bcm/src/damage.rs
+UNSAFE = b"This disk was not removed safely. The last changes were cut off and are lost."  # crates/bcm/src/report.rs
+MARKED = b"This disk is marked as having lost data earlier."  # the same
 CLEAN = (OK, 2, 3, OPEN, NOT_FOUND, READ, 7, 8)
 
 # Rows that must be refused, or fail: the exit code of every command that opens the filesystem, and its message
@@ -87,7 +88,7 @@ REFUSED = {
     "future-major": (OPEN, b"Unsupported superblock version"),
     "unknown-incompat": (OPEN, b"incompatible feature bit 62"),
     "unknown-incompat-hi": (OPEN, b"incompatible feature bit 64"),
-    "clean-bit-cleared": (READ, b"the image is damaged"),
+    "clean-bit-cleared": (READ, b"Part of the disk's index is damaged, and files may be missing."),
     "scrypt-huge": (OPEN, b"scrypt parameters"),
 }
 # Changed copies that are read like the row they are made from, and what bcm says about them
@@ -101,7 +102,14 @@ NOT_MOUNTED = {"symlinks": (b"symlinks/long-target", "ENAMETOOLONG")}
 STAND_IN = {"kind": "f", "perm": 0, "size": 1, "mtime": "0.000000000"}
 # Damaged rows of which every difference from the undamaged tree is a line of expected.tsv: the exit code is READ
 PLANNED = ("wrong-entries", "cut-off", "cut-off-clean", "damaged-inodes")
-IN_NODE = "damaged-inodes"  # there also: what has its inode in the damaged node (damaged.tsv) cannot be verified
+IN_NODE = "damaged-inodes"  # there also: what has its inode in the damaged node (damaged.tsv) cannot be checked
+# Rows whose index is damaged, or contradicts itself, and whether files may be missing for that: only if dirents or inodes are
+# damaged. In every other row that is read, not a word of it.
+INDEXED = {IN_NODE: True, "wrong-entries": False, "subvol-loop": False}
+# How many files `list` cannot check in a row without a damaged node (expected.tsv names them for an export)
+LISTED_UNCHECKED = {"wrong-entries": 5}
+# A folder that an export makes without its mode and time, as its inode may be another's
+UNTIMED = {"wrong-entries": b"kinds/folder-as-file"}
 RESCUED = PLANNED + ("trust",)  # rows on which export --rescue is tried; trust is their undamaged tree
 
 CATS = 40  # files of a row read by cat, evenly spread: each opens the image again
@@ -457,11 +465,6 @@ def seen(directory):
     return entries, errors, unread
 
 
-def whose(same, own):
-    """Of the files @same, which have equal data, the one that was saved: @own if it is one of them."""
-    return own if own in same else same[0] if same else None
-
-
 def names(text, path):
     """Whether bcm's message @text names @path, escaped as in a listing or not."""
     return b"/" + path in plain(text)
@@ -469,7 +472,21 @@ def names(text, path):
 
 def named(text):
     """{(what is said, path)} of the lines of an export's @text that name something."""
-    return {("folder not verified" if FOLDER_ONLY in why else what.decode(), path) for what, path, why in NAMED.findall(text)}
+    return {(what.decode(), path) for what, path, _ in NAMED.findall(text)}
+
+
+def unchecked(lists):
+    """The number of lines in an export's @lists about files that could not be checked."""
+    return sum(what == b"not checked" for what, _, _ in NAMED.findall(lists))
+
+
+def sentence(files, copied, missing):
+    """What bcm says once of a damaged index: of @files that could not be checked, @copied or not, and whether files may
+    be @missing."""
+    many = files != 1
+    done = (" were copied that" if many else " was copied that") if copied else ""
+    text = ". %d file%s%s could not be checked" % (files, "s" if many else "", done) if files else ""
+    return ("Part of the disk's index is damaged%s%s." % (text, ", and files may be missing" if missing else "")).encode()
 
 
 def below(path, top):
@@ -514,15 +531,6 @@ def subvolumes(ops):
                    for n, s in enumerate(every, 1)).encode("ascii")
 
 
-def unverified(path):
-    """The name that export --rescue gives a good file @path that cannot be verified."""
-    head, slash, name = path.rpartition(b"/")
-    stem, dot, ending = name.rpartition(b".")
-    if not stem.strip(b".") or not ending:
-        stem, dot, ending = name, b"", b""
-    return head + slash + stem + b".unverified" + dot + ending
-
-
 class Row:
     """The checks of one row; its images are in @directory. @export: whether export is checked too. @upstream:
     upstream's program, when recording."""
@@ -556,19 +564,33 @@ class Row:
         return "unclean" in self.flags and OLDER_STATE in answer.err
 
     @property
-    def shut_down(self):
-        """Whether the last writer shut the filesystem down. The flags in index.json do not say it of a row whose fixture was
-        killed; and the superblock of a refused row may say anything."""
-        return "unclean" not in self.flags and self.name not in rows.CRASHED and self.name not in REFUSED
+    def whole_journal(self):
+        """Whether nothing of the journal is lost: a fixture that was killed (rows.CRASHED) had written all of it. The
+        superblock of a refused row may say anything."""
+        return "unclean" not in self.flags and self.name not in REFUSED
+
+    def index(self, command, err, *files, copied=False):
+        """That a row of INDEXED says once that its index is damaged, with one of the numbers @files of what could not be
+        checked, and in the right words. ask() sees to the other rows."""
+        if self.name not in INDEXED:
+            return
+        want, got = [sentence(n, copied, INDEXED[self.name]) for n in files], SENTENCE.findall(err)
+        if len(got) != 1 or got[0] not in want:
+            self.differs(command, "of the index it says %s, not %s" % (
+                " and ".join(ascii(g.decode("utf-8", "replace")) for g in got) or "nothing", ascii(want[0].decode())))
 
     def ask(self, *args, images=None, secret=None, keep=True):
         """bcm's answer. After every run, also a crashed one, each image file must have the hash it had before."""
         image = ":".join(images or self.images)
         try:
             a = self.reader.ask([image if a == IMAGE else a for a in args], self.secret if secret is None else secret, keep)
-            for words in (UNSAFE, OLDER_STATE):
-                if self.shut_down and words in a.err:
-                    self.differs(args[0], "it was shut down, but bcm says: %s" % words.decode())
+            for words in (UNSAFE, OLDER_STATE, MARKED):
+                if self.whole_journal and words in a.err:
+                    self.differs(args[0], "nothing was lost, but bcm says: %s" % words.decode())
+            if NOTE.search(a.err):
+                self.differs(args[0], "a note", ": " + tail(a.err))
+            if self.name not in INDEXED and self.name not in REFUSED and SENTENCE.search(a.err):
+                self.differs(args[0], "the index is sound, but bcm says that it is damaged", ": " + tail(a.err))
             return a
         finally:
             after = [file_sha(path) for path in self.images]
@@ -690,17 +712,15 @@ class Row:
         if self.name in PLANNED:
             for path in sorted(set(NOT_READ.findall(a.err))):
                 self.differs("list", "not read: " + path.decode())
-        self.unverified_entries(a.err)
+        for what, path in sorted(named(a.err)):
+            if what != "not read":
+                self.differs("list", "%s: %s" % (what, esc(path)))
+        self.index("list", a.err, LISTED_UNCHECKED.get(self.name, len(self.files_in_node)))
         self.said("list", a.err)
 
-    def unverified_entries(self, err):
-        """That a listing names what has its inode in the damaged node, all of it or as many as it names, and nothing else."""
-        got = {path for what, path in named(err) if what == "not verified"}
-        for path in sorted(got - self.in_node):
-            self.differs("list", "not verified: " + path.decode("utf-8", "replace"))
-        want = min(len(self.in_node), MAX_NAMED)
-        if len(got & self.in_node) != want:
-            self.differs("list", "%d entries in the damaged node are named, not %d" % (len(got & self.in_node), want))
+    @property
+    def files_in_node(self):
+        return [p for p in self.in_node if self.truth[p]["kind"] != "d"]
 
     def readable(self, got):
         """What the row must give, and @got, without what may be there or not: in a damaged row the unreadable
@@ -713,10 +733,9 @@ class Row:
 
     def said(self, command, err):
         """That bcm says what it must about the row."""
-        if self.name in DAMAGED and not names(err, DAMAGED[self.name]):
+        silent = command == "list" and self.name in INDEXED  # one sentence speaks for it; an export's list names it
+        if self.name in DAMAGED and not silent and not names(err, DAMAGED[self.name]):
             self.differs(command, "the damaged /%s is not named" % esc(DAMAGED[self.name]))
-        if self.name == IN_NODE and b"inodes" not in err:
-            self.differs(command, "the damaged btree is not named")
         if self.name in ACCEPTED and ACCEPTED[self.name] not in err:
             self.differs(command, "says nothing of: %s" % ACCEPTED[self.name].decode())
 
@@ -739,14 +758,13 @@ class Row:
                 for other in {name.upper(), name.lower()} - {name}:
                     self.cat_one(other.encode(), files[path])
         a = self.ask("cat", IMAGE, "/no such/file", keep=False)
-        # with the damaged node met on the way nobody can tell, as in planned_cats()
-        want = READ if self.name == IN_NODE and a.code == READ or self.older(a) else NOT_FOUND
-        if self.code("cat", a, want) and a.size:
+        if self.code("cat", a, NOT_FOUND) and a.size:
             self.differs("cat", "output for a file that is not there")
 
     def planned_cats(self, files):
         """The @files of a PLANNED row: each with a line in expected.tsv, and some of the others. One in the damaged
-        node is given, with the exit code READ; for the others there the engine may have met the node, or not."""
+        node is given, with the exit code READ and the sentence on the index; for the others there the engine may have met the
+        node, or not: READ if it says so."""
         lines = [d for row, command, d in self.report.expected if (row, command) == (self.name, "cat")]
         planned = {unesc(d.rsplit(": exit ", 1)[0]) for d in lines}
         others = sorted(set(files) - planned - self.in_node)
@@ -756,8 +774,12 @@ class Row:
             right = a.sha256 == files.get(path)
             codes = (READ,) if path in self.in_node else (OK, READ) if self.name == IN_NODE else (OK,)
             if not right or a.code not in codes:
-                what = "right content" if right else "other content" if a.size else "no output"
+                what = "right content" if right else "other content " + a.sha256[:16] if a.size else "no output"
                 self.differs("cat", "%s: exit %d, %s" % (esc(path), a.code, what), ": " + tail(a.err))
+            if a.code == READ:
+                self.index("cat", a.err, 1 if path in self.in_node or path in planned else 0)
+            elif SENTENCE.search(a.err):
+                self.differs("cat", "%s: exit %d, but the index is said to be damaged" % (esc(path), a.code))
 
     def cat_one(self, path, want):
         a = self.ask("cat", IMAGE, esc(path), keep=False)
@@ -790,11 +812,12 @@ class Row:
         else:
             truth, got = self.readable(got)
             truth = {p: dict(e, mtime=self.listing[p]["mtime"]) if p in self.listing else e for p, e in truth.items()}
-        for path in sorted(p for p in self.in_node if truth[p]["kind"] != "d"):  # left out, as nobody can verify them
-            del truth[path]
-            if not names(a.err + lists, path):
-                self.differs("export", "missing without a word: " + esc(path))
         truth = copied(truth)
+        if self.name in UNTIMED:
+            truth[UNTIMED[self.name]].update(mtime=manifest.UNKNOWN)
+        if self.name in RESCUED:
+            for path in sorted(p for p, e in got.items() if p not in truth and e["kind"] == "f"):
+                self.differs("export", "%s: content %s" % (esc(path), got[path]["sha256"][:16]))
         for path in sorted(p for p in truth if p not in got):
             if os.path.dirname(path) in truth and os.path.dirname(path) not in got:
                 continue  # its directory is missing, and said to be
@@ -814,23 +837,38 @@ class Row:
             folders = sum(what == "not read" and got.get(p, {}).get("kind") == "d" for what, p in says)
             self.exported = kinds["f"] + kinds["l"], folders
             counts.update(self.lost(says, folders, []))
-        elif "unclean" not in self.flags and any(what == "note" for what, _ in named(a.err)):
-            self.differs("export", "a note about a good file", ": " + tail(a.err))
+        else:
+            for what, path in sorted(named(a.err + b"\n" + lists)):
+                if what in ("not read",) + UNCHECKED and path != DAMAGED.get(self.name):
+                    self.differs("export", "%s: %s" % (what, esc(path)))
         self.counted("export", a.err, counts)
+        self.index("export", a.err, unchecked(lists), copied=True)
+        self.details("export", lists)
         self.said("export", a.err + lists)
+
+    def details(self, command, lists):
+        """That the list, and only that of a row with a damaged node, says which btree is damaged."""
+        want, got = [b"btrees: inodes"] if self.name == IN_NODE else [], DETAILS.findall(lists)
+        if got != want:
+            self.differs(command, "the list says of the index %s, not %s" % (got, want))
 
     def named(self, command, err, lists):
         """What an export of one of RESCUED names, on stderr and in its list: the same in both, and exactly what is
-        expected. In a damaged node that is all in it, the folders with the remark on their mode and time."""
+        expected. In a damaged node that is all in it. What could not be checked is only in the list; without the files if
+        they were not asked for (--rescue)."""
         said, in_list = named(err), named(lists)
         both = said | in_list
         many = {what for what, n in collections.Counter(what for what, _ in both).items() if n > MAX_NAMED}
-        silent = {(what, p) for what, p in both - said if what not in many}
+        silent = {(what, p) for what, p in both - said if what not in many and what not in UNCHECKED}
         for where, lacking in (("on stderr", silent), ("in the list", both - in_list if self.damaged else ())):
             for what, path in sorted(lacking):
                 self.differs(command, "%s: %s: not %s" % (what, esc(path), where))
-        want = {("folder not verified" if self.truth[p]["kind"] == "d" else "not verified", p) for p in self.in_node}
+        for what, path in sorted(said):
+            if what in UNCHECKED:
+                self.differs(command, "%s: %s: on stderr" % (what, esc(path)))
+        want = {("folder not checked", p) for p in self.in_node.difference(self.files_in_node)}
         if command == "export":
+            want |= {("not checked", p) for p in self.files_in_node}
             want |= {("not supported", p) for p, e in self.truth.items() if e["kind"] in SPECIAL}
         for what, path in sorted(want - both):
             self.differs(command, "does not name as %s: %s" % (what, esc(path)))
@@ -842,11 +880,8 @@ class Row:
     def lost(says, folders, saved):
         """The numbers that go with what an export @says, @folders of which may hold more, and the names it @saved."""
         kinds = collections.Counter(what for what, _ in says)
-        incomplete = sum(p.endswith(b".incomplete") for p in saved)
-        unchecked = len(saved) - incomplete
-        return {"damaged files skipped": kinds["not read"] - folders - incomplete, "damaged files saved": incomplete,
-                "unverified files skipped": kinds["not verified"] - unchecked, "unverified files saved": unchecked,
-                "folders that may hold more": folders, "folders not verified": kinds["folder not verified"]}
+        return {"damaged files skipped": kinds["not read"] - folders - len(saved), "damaged files saved": len(saved),
+                "folders not read to the end": folders}
 
     def counted(self, command, err, counts):
         """That the last words give these @counts."""
@@ -869,20 +904,17 @@ class Row:
         for path, e in sorted(self.truth.items()):
             if e["kind"] in "fl":
                 data.setdefault((e["kind"], e["sha256"], e["target"]), []).append(path)
-        planned = {unverified(p): p for p in self.in_node if self.truth[p]["kind"] != "d"}
         saved = {p: e for p, e in got.items() if e["kind"] != "d"}
-        for path in sorted(set(planned) - set(saved)):
-            self.differs("rescue", "not saved: " + esc(planned[path]))
         for path, e in sorted(saved.items()):
-            of = whose(data.get((e["kind"], e["sha256"], e["target"]), []), planned.get(path))
-            if of is None or planned.get(path) != of:
-                self.differs("rescue", "%s: %s" % (esc(path), "other data" if of is None else "the data of " + esc(of)))
-            text = a.err + lists
-            if path.rpartition(b"/")[2] not in text or path in planned and not names(text, planned[path]):
+            of = data.get((e["kind"], e["sha256"], e["target"]))
+            self.differs("rescue", "%s: %s" % (esc(path), "the data of " + esc(of[0]) if of else "other data"))
+            if path.rpartition(b"/")[2] not in a.err + lists:
                 self.differs("rescue", "saved without a word: " + esc(path))
         for path in sorted(p for p, e in got.items() if e["kind"] == "d" and not any(below(q, p) for q in saved)):
             self.differs("rescue", "an empty folder: " + esc(path))
         self.said("rescue", a.err + lists)
+        self.index("rescue", a.err, 0, copied=True)
+        self.details("rescue", lists)
         says = self.named("rescue", a.err, lists)
         if self.exported:
             good, folders = self.exported

@@ -118,3 +118,5 @@ One short entry per finished piece of work, append-only, oldest first.
   damaged (exit 6) and a mark of data lost earlier (exit 0); nothing about checksums that are missing, failed reads that a copy made good, or a file whose
   amount of data does not fit (G22, G37 closed). A file that was being cut is the shorter one. Unit tests and the made images of `crates/bcm/tests` pass on Linux;
   by hand `list`, `show-super` and `export` gave the wanted words on six images of the small bundle. `scripts/images/` still expects the old words.
+- 2026-12-30, goal 3: `scripts/images/` expects the new words of `bcm`: the one sentence on a damaged index with its number, the list that names what was
+  not checked, the shorter file. No exception for a recorded amount that does not fit. Bundles made before need their answers recorded again.

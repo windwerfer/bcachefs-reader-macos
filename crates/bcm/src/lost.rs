@@ -63,8 +63,7 @@ impl Lost {
                 self.unread
             );
         }
-        let gone = self.evidence.damage.as_ref().map_or(0, |d| d.missing);
-        let missing = match size.min(self.unread.saturating_add(gone)) {
+        let missing = match self.unread {
             0 => String::new(),
             n => format!("up to {n} of its {size} bytes are missing, nobody can say where; "),
         };

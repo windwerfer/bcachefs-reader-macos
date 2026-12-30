@@ -9,8 +9,6 @@ use crate::damage::{State, give_all};
 pub struct Good {
     pub copied: u64,
     pub links: u64,
-    /// Those of them that were named in a note.
-    pub noted: u64,
     pub left_out: u64,
     /// Those of them that are not in the target from an export before either.
     pub absent: u64,
@@ -104,14 +102,6 @@ impl Ending {
             text += &format!(
                 "\n  {}",
                 count(self.good.links, "link copied", "links copied")
-            );
-        }
-        if self.good.noted != 0 {
-            text += "\n  ";
-            text += &count(
-                self.good.noted,
-                "copied file has a note, see above",
-                "copied files have a note, see above",
             );
         }
         let disk_missing = matches!(state, State::DiskMissing(..));

@@ -164,8 +164,8 @@ fn reading(
 
 fn entry(img: &dyn Tree, path: Vec<u8>, inum: SubvolInum, bi: &InodeUnpacked) -> Result<Entry> {
     let kind = kind(bi)?;
-    if let Some(doubt) = img.cut_off(inum).damage {
-        return Err(Error::new(Class::Read, doubt.why));
+    if let Some(why) = img.cut_off(inum).damage {
+        return Err(Error::new(Class::Read, why));
     }
     let (mtime_sec, mtime_nsec) = img.time(bi.bi_mtime);
     let target = match kind {
@@ -281,9 +281,6 @@ fn cat(
             evidence.refused().map_err(|e| of(path, e))?;
             if evidence.verdict().is_some() {
                 report.unchecked(&below(path, b""), evidence.why());
-            }
-            if let Some(why) = evidence.noted {
-                report.noted(&below(path, b""), why);
             }
             Ok(())
         }
@@ -536,30 +533,9 @@ mod tests {
     }
 
     #[test]
-    fn a_wrong_count_alone_is_a_note_that_names_the_file() {
-        let img = TestTree::new()
-            .dir("d")
-            .file("d/f", b"12")
-            .doubtful("d/f", 512);
-        let path = [b"d".to_vec(), b"f".to_vec()];
-        let mut out = Vec::new();
-        let (code, said) = ended(|report| cat(&img, &path, 9, &mut out, report));
-        assert_eq!((code, &out[..]), (0, &b"12"[..]), "{said}");
-        assert!(said.starts_with("bcm: note: /d/f: its extents are wrong; "));
-        assert_eq!(said.lines().count(), 1, "{said}");
-
-        let img = img.damaged();
-        let (code, said) = ended(|report| cat(&img, &path, 9, &mut Vec::new(), report));
-        assert_eq!(code, 6);
-        assert_eq!(said, "bcm: /d/f: its extents are wrong\n");
-    }
-
-    #[test]
     fn a_link_whose_target_is_lost_is_not_listed_as_right() {
         let img = TestTree::new()
             .damaged()
-            .symlink("counted", b"to")
-            .doubtful("counted", 512)
             .symlink("empty", b"")
             .symlink("ended", b"to\0")
             .symlink("good", b"to")
@@ -567,7 +543,7 @@ mod tests {
         let (code, paths, said) = listed(&img);
         assert_eq!(code, 6, "{said}");
         assert_eq!(paths, ["ended -> to", "good -> to"]);
-        assert!(said.contains("bcm: not read, in all: 3."), "{said}");
+        assert!(said.contains("bcm: not read, in all: 2."), "{said}");
     }
 
     #[test]

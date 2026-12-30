@@ -3,7 +3,7 @@
 //! with the inode it leads to, a file with the changes that were cut off, a
 //! symlink's target with its size.
 
-use crate::doubt::{Doubt, Evidence};
+use crate::doubt::Evidence;
 use crate::walk::{File, Tree};
 use bcachefs_kernel::posix::dirent::DType;
 use bcachefs_kernel::posix::inode::InodeUnpacked;
@@ -76,19 +76,12 @@ fn conflict(why: &'static str) -> Evidence {
     }
 }
 
-fn against(why: &str) -> Evidence {
-    Evidence {
-        damage: Some(Doubt {
-            why: why.into(),
-            missing: 0,
-        }),
-        ..Evidence::default()
-    }
-}
-
 /// The most files kept of those with a change that was cut off. The engine has
 /// few such changes at a time; a damaged image can hold any number.
 const MAX_CUT_OFF: usize = 1 << 16;
+
+/// Why such a file is damaged.
+pub const CUT_OFF: &str = "a change of its length was cut off, so its data may be out of place";
 
 /// The files whose data was being moved or cut when the filesystem stopped.
 #[derive(Default)]
@@ -117,7 +110,10 @@ impl CutOff {
 
     pub fn evidence(&self, file: SubvolInum) -> Evidence {
         if self.files.contains(&(file.subvol, file.inum)) {
-            return against("a change of its length was cut off, so its data may be out of place");
+            return Evidence {
+                damage: Some(CUT_OFF),
+                ..Evidence::default()
+            };
         }
         Evidence {
             index: self.incomplete.then(|| "logged_ops".into()),
@@ -135,7 +131,7 @@ pub fn link(img: &dyn Tree, file: File<'_>) -> Result<Vec<u8>> {
     })?;
     let target = target(data, file.1.bi_size)?;
     match img.evidence(file).damage {
-        Some(d) => Err(Error::new(Class::Read, d.why)),
+        Some(why) => Err(Error::new(Class::Read, why)),
         None => Ok(target),
     }
 }

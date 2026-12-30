@@ -177,7 +177,7 @@ pub struct Server<'a, 'e> {
     path: String,
     /// In every handle: one of another server, or an invented one, is none.
     secret: [u8; 16],
-    /// Whether the image is known to be damaged: then more counts against a file.
+    /// Whether the image is known to be damaged: what was good before is looked at again then.
     damaged: bool,
     /// The files with nothing against them.
     good: HashSet<SubvolInum>,
@@ -185,9 +185,8 @@ pub struct Server<'a, 'e> {
     bad: HashSet<SubvolInum>,
     /// Those given though nobody can check them.
     unchecked: HashSet<SubvolInum>,
-    /// The names in directories of which that was said, and the files with a note.
+    /// The names in directories of which that was said.
     bad_names: HashSet<(SubvolInum, Vec<u8>)>,
-    noted: HashSet<SubvolInum>,
     /// The most kept of each of these.
     max_known: usize,
     max_listing: u64,
@@ -216,7 +215,6 @@ impl<'a, 'e> Server<'a, 'e> {
             good: HashSet::new(),
             bad: HashSet::new(),
             bad_names: HashSet::new(),
-            noted: HashSet::new(),
             unchecked: HashSet::new(),
             max_known: MAX_KNOWN,
             max_listing: MAX_LISTING,
@@ -466,8 +464,8 @@ impl<'a, 'e> Server<'a, 'e> {
     /// What @file is, unless that or its attributes may be wrong.
     fn known(&self, (inum, bi): File<'_>) -> error::Result<Kind> {
         let kind = kind(bi)?;
-        if let Some(doubt) = self.img.cut_off(inum).damage {
-            return Err(Error::new(Class::Read, doubt.why));
+        if let Some(why) = self.img.cut_off(inum).damage {
+            return Err(Error::new(Class::Read, why));
         }
         // macOS's sizes have a sign
         match i64::try_from(bi.bi_size) {
@@ -684,11 +682,6 @@ impl<'a, 'e> Server<'a, 'e> {
         refused.map_err(|e| self.refuse(inum, None, &e.msg))?;
         if evidence.verdict().is_some() && add(&mut self.unchecked, inum, self.max_known) {
             self.report.unchecked(&called(inum, None), evidence.why());
-        }
-        if let Some(why) = evidence.noted
-            && add(&mut self.noted, inum, self.max_known)
-        {
-            self.report.noted_unread(&called(inum, None), why);
         }
         if self.good.len() >= self.max_known {
             self.good.clear();
@@ -1483,7 +1476,7 @@ mod tests {
     #[test]
     fn what_cannot_be_trusted_is_not_opened() {
         for img in [
-            TestTree::new().file("f", b"1").doubtful("f", 1).damaged(),
+            TestTree::new().file("f", b"1").damaged().cut_off_file("f"),
             TestTree::new().file("f", b"1").cut_off_file("f"),
         ] {
             let (code, _) = served(&img, |c| {
@@ -1550,23 +1543,6 @@ mod tests {
             assert_eq!(c.read(&new, 0, 9).0, b"1");
         });
         assert_eq!(code, 6);
-    }
-
-    #[test]
-    fn what_does_not_fit_together_is_noted_once_and_read() {
-        let img = TestTree::new().file("f", b"1").doubtful("f", 1);
-        let (code, said) = served(&img, |c| {
-            let f = c.at("f");
-            c.ok(4, &[Bytes(&f), N(READ)]);
-            for _ in 0..2 {
-                assert_eq!(c.read(&f, 0, 9), (b"1".to_vec(), true));
-                c.server.good.clear();
-            }
-        });
-        assert_eq!(code, 0, "{said}");
-        let note = "its extents are wrong; nothing else is known to be wrong with it so far";
-        assert_eq!(said.matches("bcm: note: inode 1:").count(), 1, "{said}");
-        assert_eq!(said.matches(note).count(), 1, "{said}");
     }
 
     /// That @name of the root is a stand-in for every call, and what its handle is.

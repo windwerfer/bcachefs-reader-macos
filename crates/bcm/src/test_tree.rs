@@ -2,7 +2,7 @@
 //! A tree in memory for the tests, with entries that cannot be read, and a
 //! target disk of limited size.
 
-use crate::doubt::{Doubt, Evidence};
+use crate::doubt::Evidence;
 use crate::host::{Host, Id, System};
 use crate::out::Out;
 use crate::trust::{self, CutOff};
@@ -42,7 +42,6 @@ struct Node {
     /// It is read in extents of this many bytes, of which these cannot be.
     extent: usize,
     bad: Vec<Range<usize>>,
-    doubt: Option<u64>,
     /// What leads to it is damaged.
     /// The part of the index that is damaged, if one is.
     unverified: Option<&'static str>,
@@ -177,14 +176,6 @@ impl TestTree {
         self = self.file_in(path, data, PIECE, std::iter::once(gone.clone()));
         let file = self.find(path);
         self.nodes.get_mut(&file).unwrap().blind = gone;
-        self
-    }
-
-    /// The extents of @path do not fit its inode. On an image that is damaged() it is
-    /// damaged then, up to @missing bytes gone.
-    pub fn doubtful(mut self, path: &str, missing: u64) -> Self {
-        let file = self.find(path);
-        self.nodes.get_mut(&file).unwrap().doubt = Some(missing);
         self
     }
 
@@ -497,13 +488,9 @@ impl Tree for TestTree {
 
     fn evidence(&self, file: Inode<'_>) -> Evidence {
         let node = &self.nodes[&file.0.inum];
-        let doubt = node.doubt.map(|missing| Doubt {
-            why: "its extents are wrong".into(),
-            missing,
-        });
         Evidence {
             index: node.unverified.map(Into::into),
-            ..Evidence::of_the_extents(doubt, self.damaged)
+            ..Evidence::default()
         }
         .and(self.cut_off(file.0))
     }

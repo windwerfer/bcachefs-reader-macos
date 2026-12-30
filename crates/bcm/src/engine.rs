@@ -4,7 +4,7 @@
 //! upstream's `list` and `fusemount` open one. Names are bytes throughout.
 
 use crate::damage::{Damage, Watch, devices_given, missing_devices, not_all_given};
-use crate::doubt::{ALL, Doubt, Evidence, Extent, Extents, Said};
+use crate::doubt::{ALL, Evidence};
 use crate::report::Notes;
 use crate::trust::{self, CutOff, Named};
 use crate::walk::{File, Listed, Tree, host_shown, too_many_names};
@@ -15,7 +15,7 @@ use bcachefs_kernel::btree::trans_attempt::TransAttempt;
 use bcachefs_kernel::c;
 use bcachefs_kernel::data::reflink_format::ReflinkP;
 use bcachefs_kernel::data::{
-    extents::{Allocation, BkeyVExtents, ReadFlags},
+    extents::{BkeyVExtents, ReadFlags},
     ptrs::{BkeyVPtrs, Ptrs},
     read::{self, Rbio},
 };
@@ -29,7 +29,6 @@ use bcachefs_kernel::os::unicode::UnicodeMap;
 use bcachefs_kernel::os::workqueue::Queue;
 use bcachefs_kernel::posix::dirent_format::DIRENT_NAME_MAX;
 use bcachefs_kernel::posix::inode::{self, InodeUnpacked};
-use bcachefs_kernel::posix::inode_format::InodeFlags;
 use bcachefs_kernel::posix::logged_ops_format::{
     LoggedOpFinsert, LoggedOpFinsertState, LoggedOpTruncate, LoggedOpsInum,
 };
@@ -499,23 +498,15 @@ impl Image {
         })
     }
 
-    /// What the extents of @inum show against what its inode @bi says; those of shared data it points to are added to @keys.
-    fn extents(
-        &self,
-        inum: SubvolInum,
-        bi: &InodeUnpacked,
-        keys: &mut Vec<(Btree, RangeInclusive<Bpos>)>,
-    ) -> Option<Doubt> {
-        let fs = self.fs();
-        let file_end = bi.bi_size.checked_next_multiple_of(self.block());
-        let file_end = file_end.unwrap_or(u64::MAX) >> 9;
-        let mut extents = Extents::of_a_file_to(file_end);
-        let trans = bcachefs_kernel::btree_trans!(fs);
+    /// Where the shared data is that the extents of @inum point to.
+    fn shared(&self, inum: SubvolInum) -> Vec<(Btree, RangeInclusive<Bpos>)> {
+        let mut keys = Vec::new();
+        let trans = bcachefs_kernel::btree_trans!(self.fs());
         let (start, flags) = (pos(inum.inum, 0), BtreeIterFlags::TRIM);
         let mut iter = BtreeIter::new(&trans, Btree::extents, start, flags);
         let end = pos(inum.inum, u64::MAX);
-        let encoded = |k: BkeySC<'_, Ptrs>| k.ptrs_decoded(fs).any(|d| d.p.crc.is_encoded());
-        let read = subvolume::for_each_in_subvolume_max(
+        // what cannot be read here is no node to trust: evidence() finds it
+        let _ = subvolume::for_each_in_subvolume_max(
             &trans,
             &mut iter,
             end,
@@ -527,25 +518,10 @@ impl Image {
                     let shared = spos(0, idx, 0)..=spos(0, idx.saturating_add(size), u32::MAX);
                     keys.push((Btree::reflink, shared));
                 }
-                if k.arm::<Allocation>().is_some() {
-                    extents.add(&Extent {
-                        start: k.k.start_offset(),
-                        end: k.k.p.offset,
-                        reserved: k.extent_is_reservation(fs),
-                        encoded: k.arm::<Ptrs>().is_some_and(encoded),
-                    });
-                }
                 Ok(())
             },
         );
-        drop(iter);
-        read.ok().and_then(|()| {
-            extents.doubt(&Said {
-                sectors: bi.bi_sectors,
-                sectors_dirty: bi.flag(InodeFlags::i_sectors_dirty),
-                size_dirty: bi.flag(InodeFlags::i_size_dirty),
-            })
-        })
+        keys
     }
 }
 
@@ -683,21 +659,19 @@ impl Tree for Image {
         }
     }
 
-    fn evidence(&self, (inum, bi): File<'_>) -> Evidence {
-        let mut keys = vec![(
-            Btree::extents,
-            spos(inum.inum, 0, 0)..=spos(inum.inum, u64::MAX, u32::MAX),
-        )];
-        let doubt = self.extents(inum, bi, &mut keys);
+    fn evidence(&self, (inum, _): File<'_>) -> Evidence {
+        let extents = spos(inum.inum, 0, 0)..=spos(inum.inum, u64::MAX, u32::MAX);
+        let mut keys = vec![(Btree::extents, extents)];
+        keys.extend(self.shared(inum));
         let index = self.inode_evidence(inum).index.or_else(|| {
             let bad = |k: &&(Btree, _)| origin::damaged(self.fs(), k.0, &k.1);
             keys.iter().find(bad).map(|k| k.0.to_string())
         });
-        let extents = Evidence {
+        let found = Evidence {
             index,
-            ..Evidence::of_the_extents(doubt, self.damaged())
+            ..Evidence::default()
         };
-        extents.and(self.cut_off(inum))
+        found.and(self.cut_off(inum))
     }
 
     fn inode_evidence(&self, file: SubvolInum) -> Evidence {

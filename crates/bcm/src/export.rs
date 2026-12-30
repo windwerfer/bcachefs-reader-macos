@@ -300,10 +300,6 @@ impl<'a> Export<'a> {
                 found.reasons(self.lost().damaged()).join("; "),
             );
         }
-        if let Some(why) = found.noted {
-            self.files.noted += 1;
-            report.noted(&self.shown(e), why);
-        }
     }
 
     /// Why @e was not exported, noted; an error if that ends the export.
@@ -955,6 +951,7 @@ mod tests {
     use crate::ended;
     use crate::host::System;
     use crate::test_tree::{AppleLike, Making, PIECE, Scratch, TestTree, disk_with};
+    use crate::trust::CUT_OFF;
     use rustix::io::Errno;
     use std::os::fd::BorrowedFd;
     use std::os::unix::fs::{MetadataExt, symlink};
@@ -1215,20 +1212,17 @@ mod tests {
     }
 
     #[test]
-    fn r2_r4_a_file_whose_extents_are_wrong_is_damaged_though_all_of_it_was_read() {
-        for (len, bad, gone, up_to) in [
-            (PIECE, &[][..], 1024, 1024),
-            (100, &[], 1 << 20, 100),
-            (3 * PIECE, &[], 1024, 1024),
-            (3 * PIECE, &[], 0, 0),
-            (3 * PIECE, &[2, 3], 1024, 2048),
-            (3 * PIECE, &[], 9 * PIECE as u64, 3 * PIECE),
+    fn r2_r4_a_file_with_a_change_cut_off_is_damaged_though_all_of_it_was_read() {
+        for (len, bad, up_to) in [
+            (PIECE, &[][..], 0),
+            (3 * PIECE, &[], 0),
+            (3 * PIECE, &[2, 3], 1024),
         ] {
             let whole = data(len);
             let img = TestTree::new()
                 .damaged()
                 .file_bad("f", &whole, 512, bad)
-                .doubtful("f", gone)
+                .cut_off_file("f")
                 .file("g", &whole);
             let to = Scratch::new("doubt");
             let (code, said) = exported(&img, &to);
@@ -1247,7 +1241,7 @@ mod tests {
                 format!("up to {up_to} of its {len} bytes are missing, nobody can say where; ");
             let missing = if up_to == 0 { "" } else { &missing };
             let line = format!(
-                "its extents are wrong; {missing}what was read is in f.incomplete, and some of it \
+                "{CUT_OFF}; {missing}what was read is in f.incomplete, and some of it \
                  may be wrong or at a wrong place\n"
             );
             assert!(said.contains(&line), "{said}");
@@ -1277,39 +1271,6 @@ mod tests {
         assert_eq!((code, to.holds().len()), (0, 50), "{said}");
     }
 
-    #[test]
-    fn a_wrong_count_alone_is_a_note_that_names_the_file() {
-        let img = TestTree::new()
-            .file("a", b"1")
-            .doubtful("a", 512)
-            .symlink("l", b"a")
-            .doubtful("l", 0)
-            .file("z", b"2");
-        let to = Scratch::new("noted");
-        let (code, said) = exported(&img, &to);
-        assert_eq!(code, 0, "{said}");
-        assert_eq!(to.holds(), ["a", "l -> a", "z"]);
-        let lines = lines(&said);
-        assert!(lines[0].starts_with("note: /a: its extents are wrong; "));
-        assert!(lines[1].starts_with("note: /l: its extents are wrong; "));
-        assert_eq!(
-            lines[2..],
-            [
-                "Export finished. 2 files copied.",
-                "  1 link copied",
-                "  2 copied files have a note, see above",
-            ]
-        );
-        // one that is good is none to rescue
-        let only = How {
-            all: false,
-            ..RESCUE
-        };
-        let to = Scratch::new("noted-rescue");
-        let (code, said) = ended(|report| export(&img, &System, &[], &to.0, only, report));
-        assert_eq!((code, to.holds().len()), (0, 0), "{said}");
-    }
-
     /// A new file whose length cannot be set, if it is a part of any but `z`.
     fn no_room_at_the_end(at: BorrowedFd<'_>, name: &[u8]) -> io::Result<Box<dyn Out>> {
         struct Full(Box<dyn Out>);
@@ -1336,7 +1297,7 @@ mod tests {
             .file_cut("a", &data(3 * PIECE), 0)
             .file_cut("b", &data(3 * PIECE), PIECE)
             .file("c", &data(3 * PIECE))
-            .doubtful("c", 0)
+            .cut_off_file("c")
             .file("z", b"1");
         let to = Scratch::new("no-room");
         let (code, said) = ended(|report| {
@@ -1432,21 +1393,21 @@ mod tests {
         let img = TestTree::new()
             .damaged()
             .bad_symlink("a")
-            .doubtful("a", 0)
+            .cut_off_file("a")
             .listed_as("a", Kind::File)
             .bad_symlink("b")
             .dir("d")
-            .doubtful("d", 0)
+            .cut_off_file("d")
             .dir("e")
-            .doubtful("e", 0)
+            .cut_off_file("e")
             .file("e/f", b"1")
             .file("g", b"1");
         let (code, said) = exported(&img, &to);
         assert_eq!(code, 6, "{said}");
         let lines = lines(&said);
-        assert!(lines[0].starts_with(
-            "not read: /a: damaged: reading file data: EIO; its extents are wrong; its directory "
-        ));
+        let start =
+            format!("not read: /a: damaged: reading file data: EIO; {CUT_OFF}; its directory ");
+        assert!(lines[0].starts_with(&start));
         assert_eq!(lines[1], "not read: /b: damaged: reading file data: EIO");
         assert_eq!(lines[2], "Export finished with errors.");
         assert_eq!(to.holds(), ["bcm-skipped.txt", "d/", "e/", "e/f", "g"]);
@@ -1458,7 +1419,7 @@ mod tests {
         for (img, code) in [
             (img(), 0),
             (img().unverified("p"), 0),
-            (img().doubtful("p", 0), 0),
+            (img().cut_off_file("p"), 0),
             (img().doubtful_dir(""), 6),
         ] {
             let to = Scratch::new("special");
@@ -2564,7 +2525,7 @@ mod tests {
             .symlink("a", b"good")
             .bad_symlink("b")
             .symlink("c", b"wrong")
-            .doubtful("c", 0)
+            .cut_off_file("c")
             .symlink("d.x", b"maybe")
             .unverified("d.x");
         let to = Scratch::new("bad-links");
@@ -2585,8 +2546,6 @@ mod tests {
     fn r1_a_link_with_a_lost_target_is_never_written() {
         let img = TestTree::new()
             .damaged()
-            .symlink("counted", b"to")
-            .doubtful("counted", 512)
             .symlink("cut", b"to\0\0")
             .symlink("cut-off", b"to")
             .cut_off_file("cut-off")
@@ -2614,12 +2573,9 @@ mod tests {
                 "{said}"
             );
             let list = list(&to);
-            assert_eq!(list.len(), 6, "{list:?}");
-            assert_eq!(
-                list[0],
-                "not read: /counted: damaged: its extents are wrong"
-            );
-            assert!(list[5].starts_with("not checked: /wrong: its inode names another"));
+            assert_eq!(list.len(), 5, "{list:?}");
+            assert_eq!(list[1], format!("not read: /cut-off: damaged: {CUT_OFF}"));
+            assert!(list[4].starts_with("not checked: /wrong: its inode names another"));
         }
     }
 

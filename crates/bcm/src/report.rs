@@ -51,7 +51,6 @@ pub struct Report<'a> {
     /// Files past the output limit.
     too_large: u64,
     unsupported: u64,
-    noted: u64,
     /// What is named, for a command that ends with a list.
     kept: Option<Kept>,
     /// How an export ended, for its last words.
@@ -173,7 +172,6 @@ impl<'a> Report<'a> {
             names: 0,
             too_large: 0,
             unsupported: 0,
-            noted: 0,
             kept: None,
             ending: None,
         }
@@ -252,25 +250,6 @@ impl<'a> Report<'a> {
     pub fn unsupported(&mut self, path: &str, why: impl Display) {
         self.unsupported += 1;
         self.name("not supported", self.unsupported, path, why, UNSUPPORTED);
-    }
-
-    /// The file @path of the image was read whole, but @why it does not fit together:
-    /// no error.
-    pub fn noted(&mut self, path: &str, why: impl Display) {
-        let so_far = "all of it could be read, and nothing else is known to be wrong";
-        self.note(path, why, so_far);
-    }
-
-    /// As noted(), of a file that is about to be read.
-    pub fn noted_unread(&mut self, path: &str, why: impl Display) {
-        let so_far = "nothing else is known to be wrong with it so far";
-        self.note(path, why, so_far);
-    }
-
-    fn note(&mut self, path: &str, why: impl Display, so_far: &str) {
-        self.noted += 1;
-        let why = format!("{why}; {so_far}");
-        self.first_ones(self.noted, &Named::new("note", path, why));
     }
 
     fn name(&mut self, what: &'static str, nth: u64, path: &str, why: impl Display, group: usize) {
@@ -552,7 +531,6 @@ mod tests {
     const GOOD: Good = Good {
         copied: 3,
         links: 0,
-        noted: 0,
         left_out: 0,
         absent: 0,
     };

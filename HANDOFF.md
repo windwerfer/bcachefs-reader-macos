@@ -10,6 +10,7 @@ Current state only, at most 60 lines. History is in the [devlog](docs/agents/dev
 - **Decided, but not built yet** ([decisions](docs/agents/decisions.md), 2026-12-30): see the next step.
 - The owner's Mac passed the test on 2026-12-29. Its Claude session, `realMac`, runs tests for us; files go over the exchange server, folder
   `files/macosbcachefs` (`../bcachefs-shared/file-exchange.md`). Not seen yet: the new name in Finder's window with the finished program.
+- `main`'s CI run 52747181388 (f124cd2) passed on three Macs; the job for macOS 15 on Apple Silicon never started, as GitHub had no Mac free. Look at it in the next run of `main`.
 - Test bundles made before d1ec531 hold old answers and fail in two rows until they are made again; a new one: `/var/tmp/macbcachefs/words/work/bundle`.
 
 ## Exact next step

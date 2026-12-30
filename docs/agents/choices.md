@@ -11,6 +11,9 @@ Engineering choices agents made on their own, dated, newest first, one or two li
   read there would stay in that mount's cache. An UMNT there is only a reason to look at the mounts, every 0.2 s for 10 s.
 - 2026-12-29: The guard of the port is a shell script in `/bin/sh` that has the port as its stdout and waits for the end of a pipe: no second
   program and no `unsafe`. It unmounts only what is ours at our folder, and nothing while something else is mounted over it.
+- 2026-12-29: In `scripts/mount-trial.sh` an attack counts only if the same user succeeds with it where no door is: the calls at a port of the
+  trial's own that leads to the private socket, a mount up to "connection refused". Without another user the trial fails. On GitHub's computers that
+  user is an ordinary one in the owner's group, made by the workflow, which refuses to do so on any other computer.
 - 2026-12-29: The source with a port is `bcachefs:/PORT/NAME`, not `bcachefs:/NAME`, so that it is unique; the port is no secret. HOST never has the
   label. In NAME `/`, `,`, `:` and what cannot be seen become `_`, at most 128 bytes.
 - 2026-12-28: `bcm` reads a folder in pieces of 128 entries, as `androidbcachefs` does: far below the 1020 subvolumes that one transaction can look

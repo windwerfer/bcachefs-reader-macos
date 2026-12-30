@@ -2,6 +2,20 @@
 
 Only what ran, with command, machine and date.
 
+## Who gets to the server of `bcm mount`, on Linux only (2026-12-30)
+
+The dev container, Linux x86_64, debug builds, `scripts/mount-attack.py` with one user, on a sample image that did not change:
+
+- **The private socket and a port without a guard that leads to it:** all 11 calls got the answers they should, so the calls are right ones, also over TCP.
+- **The port of `--finder-name`,** in a build changed only so that Linux serves it without a folder: each of the 11 calls was closed without an
+  answer, 397 connections in 3 s ended nothing, and nobody else could listen at the port. The same build made to let everybody in answered them all, and
+  refused root the names. Linux has no list of connections as macOS has, so this shows that `bcm` lets nobody in when it cannot tell who it is.
+- `scripts/test-reader.sh`: 308 tests passed, and all of it compiled for both Macs, neither linked nor run there. Among them are those of the door, of the list of connections (made by hand from Apple's source) and of the guard process, with stand-ins for `mount` and `umount`.
+
+**Not proved, as only a Mac can show it:** that `--finder-name` mounts at all, that macOS's real list has the form we expect, that the kernel's own
+connections are let in and those of another account are not, the guard with the real `umount`, and what Finder shows
+([G79](gaps.md)). `scripts/mount-trial.sh` tries it and has not run in this form.
+
 ## Everything on four Macs again (2026-12-29)
 
 GitHub's computers, `ci.yml` run 52413203809 at 26955b5, with the folders read in pieces: every job passed, the engine, the reader and all test images on **macOS 15 and 26,

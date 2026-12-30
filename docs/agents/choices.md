@@ -7,6 +7,8 @@ Engineering choices agents made on their own, dated, newest first, one or two li
 - 2026-12-30: "The newest changes on this disk are damaged and were left out.", exit 6, needs two torn flushes, or a whole one that was not read. A bucket of the
   journal that cannot be read says nothing alone; the search goes on behind it, up to four of them, as a newer flush there proves the older state.
   With a disk missing neither is said, as the others may have the changes. These two entries replace what 2026-12-25 and 2026-12-26 say of notes and times.
+- 2026-12-30: A file whose truncate was cut off has the size that the truncate was to give it, as the next mount would, exit code 0 and no word. Not taken: the
+  old size, as the last block that stays may already be written with zeroes past the new end, so the old file need not be whole.
 - 2026-12-30: A failed read of a disk counts only by what it cost: a file that is not read, a node that is lost, or a newer flush behind an unread bucket of
   the journal. Copies of a superblock are not compared any more ([G37](../gaps.md)).
 - 2026-12-30: "This disk is marked as having lost data earlier.", exit 0, stands for the marks alone: they are no evidence against what is read now, and what is
@@ -184,7 +186,7 @@ Engineering choices agents made on their own, dated, newest first, one or two li
   with several names remembers one: another is right if the remembered one leads to the same inode. `list` and `cat`
   refuse what a wrong entry leads to; `export` takes a folder's contents by its right entry, and by a wrong one only as
   not verified.
-- 2026-12-24: A file with an unfinished truncate, insert or collapse in the `logged_ops` btree counts as damaged; an
+- 2026-12-24: A file with an unfinished insert or collapse in the `logged_ops` btree counts as damaged; an
   operation that only has to be forgotten does not. That btree matters for all files if the filesystem was not shut
   down cleanly. At most 65536 such files are kept; past that no other is verified.
 - 2026-12-24: A symlink's target is an error if it is empty, shorter than its inode says, or holds a NUL. A single NUL

@@ -27,6 +27,10 @@ What broke, or will if nobody knows. Short entries: what, why, what to do. Newes
 - **A disk can be marked clean though it was not removed safely:** the mark stays for some seconds after a mount, and a disk
   pulled out then has lost what was changed. `fs/` reads the clean state and says nothing, nor does `bcm`
   ([G53](gaps.md)). Entries of an earlier use stay behind the end of the journal until they are written over.
+- **A disk pulled out during a truncate is sound, and does not look so.** `fs/` stores the operation in `logged_ops`, then sets the new size,
+  then removes the extents past it, each in commits of its own; the next mount finishes it. Until then a reader sees the old size, or the
+  new one with data past the end. `bcm` takes the size from the operation (`finished()` in `trust.rs`). An insert or a collapse moves data
+  one extent at a time: until it is finished the file is neither the old nor the new one, exit code 6.
 - **Finder writes a `.DS_Store` into any folder whose window is open,** also into the target of a running export. It must not
   count as "this folder is not empty", nor be replaced: `FINDERS` in `crates/bcm/src/export.rs`.
 - **A name or label of an image can hold what a terminal obeys** (colours, its title, text over other text). Our own messages

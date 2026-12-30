@@ -449,7 +449,7 @@ mod tests {
             .cut_off_file("f");
         let (code, paths, said) = listed(&img);
         assert_eq!((code, paths), (6, vec!["g".to_owned()]), "{said}");
-        assert!(said.contains("bcm: not read: /f: a change of its length was cut off"));
+        assert!(said.contains("bcm: not read: /f: a change in the middle of it was cut off"));
 
         let mut out = Vec::new();
         let e = cat_to(&img, &[b"f".to_vec()], 9, &mut out).unwrap_err();
@@ -530,6 +530,18 @@ mod tests {
             said.starts_with("bcm: not read: subvolume 7: its path: EIO\n"),
             "{said}"
         );
+    }
+
+    #[test]
+    fn a_file_that_was_being_cut_is_listed_and_read_as_the_shorter_one() {
+        let img = TestTree::new().file("f", b"12345").being_cut("f", 2);
+        let mut out = Vec::new();
+        let (code, said) = ended(|report| list(&img, &[], true, &mut out, report));
+        assert_eq!((code, &*said), (0, ""));
+        assert_eq!(out, b"f 0644 2 1.000000000 f\n");
+        out.clear();
+        let (code, said) = ended(|report| cat(&img, &[b"f".to_vec()], 2, &mut out, report));
+        assert_eq!((code, &*said, &out[..]), (0, "", &b"12"[..]));
     }
 
     #[test]

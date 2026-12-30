@@ -10,7 +10,7 @@ use bcachefs_kernel::posix::inode::InodeUnpacked;
 use bcachefs_kernel::posix::inode_format::InodeFlags;
 use bcachefs_kernel::snapshots::subvolume::SubvolInum;
 use bcm_core::error::{Class, Error, Result};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Where an entry is in the btree of entries: its directory's inode number, and
 /// its offset there.
@@ -80,27 +80,55 @@ fn conflict(why: &'static str) -> Evidence {
 /// few such changes at a time; a damaged image can hold any number.
 const MAX_CUT_OFF: usize = 1 << 16;
 
-/// Why such a file is damaged.
-pub const CUT_OFF: &str = "a change of its length was cut off, so its data may be out of place";
+/// Why a file is damaged of which a piece was being put in or cut out: its data is half moved.
+pub const CUT_OFF: &str = "a change in the middle of it was cut off";
 
-/// The files whose data was being moved or cut when the filesystem stopped.
+/// The files whose length was being changed when the filesystem stopped, by subvolume and
+/// inode number.
 #[derive(Default)]
 pub struct CutOff {
+    /// Data of these was being moved.
     files: HashSet<(u32, u64)>,
+    /// These were being cut, to this size.
+    cut: HashMap<(u32, u64), u64>,
     /// There may be more.
     incomplete: bool,
 }
 
 impl CutOff {
-    /// File @inum of @subvol is one; whether there is room for another.
+    /// Data of file @inum of @subvol was being moved; whether there was room for it.
     pub fn add(&mut self, subvol: u32, inum: u64) -> bool {
-        let room = self.files.len() < MAX_CUT_OFF;
+        let room = self.room();
         if room {
             self.files.insert((subvol, inum));
-        } else {
-            self.incomplete = true;
         }
         room
+    }
+
+    /// File @inum of @subvol was being cut to @size; whether there was room for it.
+    pub fn add_cut(&mut self, subvol: u32, inum: u64, size: u64) -> bool {
+        let room = self.room();
+        if room {
+            self.cut.insert((subvol, inum), size);
+        }
+        room
+    }
+
+    fn room(&mut self) -> bool {
+        let room = self.files.len() + self.cut.len() < MAX_CUT_OFF;
+        self.incomplete |= !room;
+        room
+    }
+
+    /// The inode @bi of @file as recovery leaves it: a truncate only sets the size, and
+    /// then removes what is past it (__resume_truncate() in fs/data/io_misc.rs).
+    pub fn finished(&self, file: SubvolInum, mut bi: InodeUnpacked) -> InodeUnpacked {
+        if let Some(&size) = self.cut.get(&(file.subvol, file.inum))
+            && bi.bi_mode.is_reg()
+        {
+            bi.bi_size = size;
+        }
+        bi
     }
 
     /// Not all of them could be read.
@@ -273,6 +301,29 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_was_being_cut_is_the_shorter_one() {
+        let mut cut_off = CutOff::default();
+        assert!(cut_off.add_cut(1, 5000, 100));
+        assert_eq!(cut_off.evidence(file(1, 5000)).verdict(), None);
+        let size = |of, mode| {
+            let old = InodeUnpacked {
+                bi_size: 9000,
+                ..inode(mode, AT, 0)
+            };
+            cut_off.finished(of, old).bi_size
+        };
+        assert_eq!(size(file(1, 5000), FILE), 100);
+        for (other, mode) in [
+            (file(1, 5001), FILE),
+            (file(2, 5000), FILE),
+            (file(1, 5000), DIR),
+            (file(1, 5000), LINK),
+        ] {
+            assert_eq!(size(other, mode), 9000);
+        }
+    }
+
+    #[test]
     fn past_the_most_changes_kept_no_file_is_verified() {
         let mut cut_off = CutOff::default();
         let added = (0..u64::MAX).take_while(|&i| cut_off.add(1, i)).count();
@@ -280,6 +331,7 @@ mod tests {
         assert!(cut_off.evidence(file(1, 0)).damage.is_some());
         let other = cut_off.evidence(file(1, u64::MAX));
         assert_eq!(other.index.as_deref(), Some("logged_ops"));
+        assert!(!cut_off.add_cut(2, 0, 0), "both kinds share the room");
 
         let mut unread = CutOff::default();
         unread.incomplete();

@@ -41,6 +41,7 @@ pub fn too_many_names(room: u64) -> Error {
 
 /// What the commands read of a filesystem: an Image, or a test's.
 pub trait Tree {
+    /// Of a file that was being cut, as if that was finished.
     fn inode(&self, inum: SubvolInum) -> Result<InodeUnpacked>;
 
     /// @name in directory @dir, if it is there.
@@ -101,7 +102,7 @@ pub trait Tree {
     /// leads to knows of it (trust.rs).
     fn names_back(&self, dir: File<'_>, name: &[u8]) -> Evidence;
 
-    /// Whether a change of the length of @file was cut off.
+    /// Whether a change in the middle of @file was cut off.
     fn cut_off(&self, file: SubvolInum) -> Evidence;
 
     /// Whether what the image says of the entries of @dir is damaged: some may

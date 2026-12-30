@@ -69,7 +69,7 @@ which files had some.
 A name that dir's disk does not take is changed as little as possible: a character that
 it cannot hold becomes a lookalike, a byte that is no character `_`, and what is too long
 is cut. Of names that are one there (README and Readme on most Macs) the first stays, the
-others get a number: `Readme (2)`. The end says how many there are, the list has the old
+others get a number: `Readme 2`. The end says how many there are, the list has the old
 and the new name of each, and the same export again finds them; the exit code is 0.
 Symlinks still lead to the old names. Only a name that leads elsewhere, such as `..`, is
 left out, with all in it, and a symlink to a path too long for dir's disk: exit code 7.

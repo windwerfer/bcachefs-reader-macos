@@ -4,7 +4,8 @@ Engineering choices agents made on their own, dated, newest first, one or two li
 
 - 2026-12-30: A name is changed only after the target refused it, in steps: `_` for bytes that are no character, then lookalikes for `<>:"/\|?*`, control
   characters and a dot or space at the end (as `winbcachefs`); what is too long is cut to 255 UTF-16 units, then 255 bytes, then 143 (encrypted folders of
-  some network disks), before its ending. A number is written as there: `Readme (2).txt`, not Finder's `Readme 2.txt`. Changed names alone: exit 0.
+  some network disks), before its ending. A number is written as Finder does it, `Readme 2.txt`,
+  and of a folder always last, `d.x 2`: what follows a dot there is no ending. Changed names alone: exit 0.
 - 2026-12-30: A later export tries the same names in the same order. What it finds is its own if it is spelled so and has the size and date of the image (a link:
   its target); else the next number is tried. What is spelled like another entry of the image is that one's: so `Readme`, copied while `README` was damaged,
   is not taken for `README` later. This replaces what 2026-12-25 and an entry below say of names left out, and "the same name".

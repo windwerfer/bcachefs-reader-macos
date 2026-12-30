@@ -471,7 +471,7 @@ impl<'a> Export<'a> {
         };
         // it leads elsewhere, which is damage: not to be mended
         single(&e.name).map_err(refuse)?;
-        let mut numbers = Numbers::new(Form::AS_IT_IS);
+        let mut numbers = Numbers::new(Form::as_it_is(e.kind == Kind::Dir));
         loop {
             let (form, n) = (numbers.form, numbers.n);
             let name = form.of(&e.name, n);
@@ -2874,9 +2874,9 @@ mod tests {
                 said.contains(&format!("\n  {there} there already")),
                 "{said}"
             );
-            assert_eq!(without_lists(&to), ["e\u{301}", "other", "\u{e9} (2)"]);
+            assert_eq!(without_lists(&to), ["e\u{301}", "other", "\u{e9} 2"]);
         }
-        assert_eq!(to.read("\u{e9} (2)"), b"2");
+        assert_eq!(to.read("\u{e9} 2"), b"2");
     }
 
     #[test]
@@ -2903,14 +2903,7 @@ mod tests {
         assert_eq!(
             without_lists(&to),
             [
-                "D/",
-                "D/x",
-                "L -> 1",
-                "README",
-                "Readme (2)",
-                "d (2)/",
-                "d (2)/x",
-                "l (2) -> 2"
+                "D/", "D/x", "L -> 1", "README", "Readme 2", "d 2/", "d 2/x", "l 2 -> 2"
             ]
         );
     }
@@ -3156,12 +3149,12 @@ mod tests {
                     [
                         format!("{dir}/"),
                         format!("{dir}/f"),
-                        cut(n - 2, " (2).txt"),
+                        cut(n - 1, " 2.txt"),
                         cut(n, ".txt")
                     ]
                 );
                 assert_eq!(to.read(&cut(n, ".txt")), b"1");
-                assert_eq!(to.read(&cut(n - 2, " (2).txt")), b"2");
+                assert_eq!(to.read(&cut(n - 1, " 2.txt")), b"2");
             }
         }
     }
@@ -3592,7 +3585,7 @@ mod tests {
             assert_eq!(code, 0, "{said}");
             let new = "\n  1 file has another name here than on the disk\n";
             assert_eq!(said.contains(new), !link, "{said}");
-            assert!(link || to.holds()[0].starts_with("A (2) -> "));
+            assert!(link || to.holds()[0].starts_with("A 2 -> "));
         }
         assert_eq!(outside.holds(), [""; 0]);
     }
@@ -3627,7 +3620,7 @@ mod tests {
             .file("README.txt", b"first")
             .file("Readme.txt", b"second")
             .file("readme.txt", &large)
-            .file("readme (3).TXT", b"the image's own")
+            .file("readme 3.TXT", b"the image's own")
             .dir("D")
             .file("D/x", b"1")
             .dir("d")
@@ -3647,31 +3640,31 @@ mod tests {
                 "D/x",
                 "L -> 1",
                 "README.txt",
-                "Readme (2).txt",
-                "d (2)/",
-                "d (2)/e/",
-                "d (2)/e/l -> x",
-                "d (2)/y",
+                "Readme 2.txt",
+                "d 2/",
+                "d 2/e/",
+                "d 2/e/l -> x",
+                "d 2/y",
                 "e\u{301}",
-                "l (2) -> 2",
-                "readme (3).TXT",
-                "readme (4).txt",
-                "\u{e9} (2)",
+                "l 2 -> 2",
+                "readme 3.TXT",
+                "readme 4.txt",
+                "\u{e9} 2",
             ]
         );
         assert_eq!(to.read("README.txt"), b"first");
-        assert_eq!(to.read("Readme (2).txt"), b"second");
-        assert!(to.read("readme (4).txt") == large);
+        assert_eq!(to.read("Readme 2.txt"), b"second");
+        assert!(to.read("readme 4.txt") == large);
         assert_eq!(to.read("e\u{301}"), b"decomposed");
-        assert_eq!(to.read("\u{e9} (2)"), b"composed");
+        assert_eq!(to.read("\u{e9} 2"), b"composed");
         assert_eq!(
             list(&to),
             [
-                "other name: /Readme.txt -> Readme (2).txt",
-                "other name: /d -> d (2)",
-                "other name: /readme.txt -> readme (4).txt",
-                "other name: /\u{e9} -> \u{e9} (2)",
-                "other name: /l -> l (2)",
+                "other name: /Readme.txt -> Readme 2.txt",
+                "other name: /d -> d 2",
+                "other name: /readme.txt -> readme 4.txt",
+                "other name: /\u{e9} -> \u{e9} 2",
+                "other name: /l -> l 2",
             ]
         );
         assert_eq!(
@@ -3744,9 +3737,9 @@ mod tests {
     fn a_changed_name_leaves_the_user_s_own_files_alone() {
         let to = holding(
             "own-numbers",
-            &[("Readme (2)", b"mine"), ("a\u{ff1a}b", b"mine")],
+            &[("Readme 2", b"mine"), ("a\u{ff1a}b", b"mine")],
         );
-        std::fs::create_dir(to.0.join("Readme (3)")).unwrap();
+        std::fs::create_dir(to.0.join("Readme 3")).unwrap();
         let img = TestTree::new()
             .file("README", b"first")
             .file("Readme", b"second")
@@ -3760,18 +3753,64 @@ mod tests {
                 without_lists(&to),
                 [
                     "README",
-                    "Readme (2)",
-                    "Readme (3)/",
-                    "Readme (4)",
+                    "Readme 2",
+                    "Readme 3/",
+                    "Readme 4",
                     "a\u{ff1a}b",
-                    "a\u{ff1a}b (2)"
+                    "a\u{ff1a}b 2"
                 ]
             );
         }
-        assert_eq!(to.read("Readme (2)"), b"mine");
-        assert_eq!(to.read("Readme (4)"), b"second");
+        assert_eq!(to.read("Readme 2"), b"mine");
+        assert_eq!(to.read("Readme 4"), b"second");
         assert_eq!(to.read("a\u{ff1a}b"), b"mine");
-        assert_eq!(to.read("a\u{ff1a}b (2)"), b"third");
+        assert_eq!(to.read("a\u{ff1a}b 2"), b"third");
+    }
+
+    #[test]
+    fn a_number_that_the_image_has_itself_is_left_to_it_in_any_order() {
+        // the image's own one is met first, between the others, or last
+        for own in ["README 2.txt", "Readme 2.txt", "readme 2.txt"] {
+            // all of one size and date, so that only the names tell them apart
+            let img = || {
+                ["README.txt", "Readme.txt", own]
+                    .iter()
+                    .fold(TestTree::new().dir("D.x").dir("d.x"), |img, name| {
+                        let data = format!("{name:-<20}");
+                        img.file(name, data.as_bytes()).changed_at(name, DATE)
+                    })
+                    .dir("D.x 2")
+                    .file("D.x 2/own", b"1")
+                    .file("d.x/f", b"1")
+            };
+            let to = Scratch::new("own-two");
+            for before in [false, true] {
+                let (code, said) = exported_by(&AppleLike, &img(), &to);
+                assert_eq!(code, 0, "{said}");
+                let there = said.contains("\n  5 files were there already ");
+                assert_eq!(there, before, "{said}");
+                assert_eq!(said.contains("finished. 0 files copied."), before, "{said}");
+                let mut want = [
+                    "D.x/",
+                    "D.x 2/",
+                    "D.x 2/own",
+                    "d.x 3/",
+                    "d.x 3/f",
+                    "README.txt",
+                    "Readme 3.txt",
+                    own,
+                ];
+                want.sort_unstable();
+                assert_eq!(without_lists(&to), want);
+                for (name, of) in [
+                    ("README.txt", "README.txt"),
+                    ("Readme 3.txt", "Readme.txt"),
+                    (own, own),
+                ] {
+                    assert_eq!(to.read(name), format!("{of:-<20}").as_bytes(), "{name}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -3783,13 +3822,13 @@ mod tests {
                 .file("readme", b"bbbb")
         };
         assert_eq!(exported_by(&AppleLike, &old(), &to).0, 0);
-        assert_eq!(without_lists(&to), ["Readme", "readme (2)"]);
+        assert_eq!(without_lists(&to), ["Readme", "readme 2"]);
         let new = old().file("README", b"cccc").file("ReadMe", b"dddd");
         for _ in 0..2 {
             assert_eq!(exported_by(&AppleLike, &new, &to).0, 0);
         }
         let held = without_lists(&to);
-        assert_eq!(held, ["README (3)", "ReadMe (4)", "Readme", "readme (2)"]);
+        assert_eq!(held, ["README 3", "ReadMe 4", "Readme", "readme 2"]);
         let data = held.iter().map(|p| to.read(p)).collect::<Vec<_>>();
         assert_eq!(data, [b"cccc", b"dddd", b"aaaa", b"bbbb"]);
     }
@@ -3812,7 +3851,7 @@ mod tests {
                 &AppleLike as &dyn Host,
                 vec![
                     "a_",
-                    "a_ (2)",
+                    "a_ 2",
                     "b:_.x",
                     "c*",
                     "c?",
@@ -3826,7 +3865,7 @@ mod tests {
                 &Picky(b":?*|", 255),
                 vec![
                     "a_",
-                    "a_ (2)",
+                    "a_ 2",
                     "b\u{ff1a}_.x",
                     "c\u{ff0a}",
                     "c\u{ff1f}",
@@ -3850,9 +3889,9 @@ mod tests {
                 );
             }
             assert_eq!(to.read("a_"), b"2");
-            assert_eq!(to.read("a_ (2)"), b"1");
+            assert_eq!(to.read("a_ 2"), b"1");
             assert!(to.read(held[2]) == large);
-            assert_eq!(list(&to)[0], "other name: /a\\xff -> a_ (2)");
+            assert_eq!(list(&to)[0], "other name: /a\\xff -> a_ 2");
         }
     }
 
@@ -3909,7 +3948,7 @@ mod tests {
         let to = Scratch::new("empty-one-name");
         for _ in 0..2 {
             assert_eq!(exported_by(&AppleLike, &img, &to).0, 0);
-            assert_eq!(without_lists(&to), ["A", "a (2)"]);
+            assert_eq!(without_lists(&to), ["A", "a 2"]);
         }
     }
 
@@ -4113,15 +4152,15 @@ mod tests {
             .file("x", b"good")
             .file("readme", b"good, too");
         let host = Picky(b":", 255);
-        let good = ["README", "a\u{ff1a} (2)", "readme (3)", "x"];
+        let good = ["README", "a\u{ff1a} 2", "readme 3", "x"];
         let parts = |x: &str| {
-            let mut all = ["A\u{ff1a}.incomplete", "Readme (2).incomplete", x].map(str::to_owned);
+            let mut all = ["A\u{ff1a}.incomplete", "Readme 2.incomplete", x].map(str::to_owned);
             all.sort();
             all
         };
         for (exported_before, how, x) in [
-            (true, ONLY, "X (2).incomplete"),
-            (true, RESCUE, "X (2).incomplete"),
+            (true, ONLY, "X 2.incomplete"),
+            (true, RESCUE, "X 2.incomplete"),
             (false, RESCUE, "X.incomplete"),
         ] {
             let to = Scratch::new("tagged");
@@ -4135,7 +4174,7 @@ mod tests {
             want.extend(parts(x));
             want.sort();
             assert_eq!(without_lists(&to), want, "{said}");
-            assert!(said.contains("is in Readme (2).incomplete"), "{said}");
+            assert!(said.contains("is in Readme 2.incomplete"), "{said}");
         }
     }
 
@@ -4160,10 +4199,10 @@ mod tests {
                 [
                     "D/",
                     "D/f.incomplete",
-                    "d (2)/",
-                    "d (2)/e/",
-                    "d (2)/e/f.incomplete",
-                    "d (2)/f.incomplete"
+                    "d 2/",
+                    "d 2/e/",
+                    "d 2/e/f.incomplete",
+                    "d 2/f.incomplete"
                 ]
             );
             let new = "\n  1 folder has another name here than on the disk\n";

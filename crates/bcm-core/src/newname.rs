@@ -43,14 +43,19 @@ pub struct Form {
     characters: Characters,
     /// How many of LIMITS were tried; the last of them holds.
     limits: usize,
+    /// Of a folder a number comes last: what follows a dot in its name is no ending.
+    folder: bool,
 }
 
 impl Form {
-    /// A name as the image has it.
-    pub const AS_IT_IS: Form = Form {
-        characters: Characters::AsTheyAre,
-        limits: 0,
-    };
+    /// The name of a @folder, or of something else, as the image has it.
+    pub fn as_it_is(folder: bool) -> Form {
+        Form {
+            characters: Characters::AsTheyAre,
+            limits: 0,
+            folder,
+        }
+    }
 
     /// The next form to try for the @n-th name for @name, whose @refused was what the
     /// target did not take. None if there is no other.
@@ -73,9 +78,9 @@ impl Form {
         }
     }
 
-    /// The @n-th name for @name: from the second on it has that number.
+    /// The @n-th name for @name: from the second on it has that number, as Finder writes it.
     pub fn of(self, name: &[u8], n: u64) -> Vec<u8> {
-        if self == Self::AS_IT_IS && n == 1 {
+        if self == Self::as_it_is(self.folder) && n == 1 {
             return name.to_vec();
         }
         let text = match self.characters {
@@ -84,12 +89,16 @@ impl Form {
         };
         let number = match n {
             1 => String::new(),
-            n => format!(" ({n})"),
+            n => format!(" {n}"),
         };
         let limit = self.limits.checked_sub(1).and_then(|n| LIMITS.get(n));
+        let parts = match self.folder && n != 1 {
+            true => (&*text, ""),
+            false => split_ending(&text),
+        };
         let (stem, ending) = match limit {
-            Some(&(width, max)) => split_to_fit(&text, &number, width, max),
-            None => split_ending(&text),
+            Some(&(width, max)) => fit(parts, &text, &number, width, max),
+            None => parts,
         };
         let mut new = format!("{stem}{number}{ending}");
         if self.characters == Characters::Lookalikes {
@@ -152,8 +161,18 @@ fn split_ending(name: &str) -> (&str, &str) {
 /// is longer than @max, the first part is cut between two characters; the ending stays if
 /// it is short.
 pub fn split_to_fit<'a>(name: &'a str, add: &str, width: Width, max: usize) -> (&'a str, &'a str) {
+    fit(split_ending(name), name, add, width, max)
+}
+
+/// The same of @name in the two parts @stem and @ending.
+fn fit<'a>(
+    (mut stem, mut ending): (&'a str, &'a str),
+    name: &'a str,
+    add: &str,
+    width: Width,
+    max: usize,
+) -> (&'a str, &'a str) {
     let long = |s: &str| s.chars().map(width).sum::<usize>();
-    let (mut stem, mut ending) = split_ending(name);
     if long(name) + long(add) <= max {
         return (stem, ending);
     }
@@ -173,17 +192,23 @@ pub fn split_to_fit<'a>(name: &'a str, add: &str, width: Width, max: usize) -> (
 mod tests {
     use super::*;
 
+    const FILE: Form = Form {
+        characters: Characters::AsTheyAre,
+        limits: 0,
+        folder: false,
+    };
+
     /// All forms of @name that a target can refuse for the same reason, without a number.
     fn forms(name: &[u8], why: Refused) -> Vec<String> {
         let next = |form: &Form| form.after(name, 1, why);
-        std::iter::successors(next(&Form::AS_IT_IS), next)
+        std::iter::successors(next(&FILE), next)
             .map(|form| String::from_utf8(form.of(name, 1)).unwrap())
             .collect()
     }
 
     #[test]
     fn a_name_changes_no_more_than_the_target_asks_for() {
-        assert_eq!(Form::AS_IT_IS.of(b"a:\xff", 1), b"a:\xff");
+        assert_eq!(FILE.of(b"a:\xff", 1), b"a:\xff");
         let forms = |name| forms(name, Refused::Characters);
         assert_eq!(forms(b"a:\xff\xfe.b"), ["a:__.b", "a\u{ff1a}__.b"]);
         assert_eq!(forms(b"a:b"), ["a\u{ff1a}b"]);
@@ -197,16 +222,27 @@ mod tests {
     #[test]
     fn a_number_comes_before_the_ending() {
         for (name, want) in [
-            ("Readme", "Readme (2)"),
-            ("Readme.txt", "Readme (2).txt"),
-            ("a.tar.gz", "a.tar (2).gz"),
-            (".profile", ".profile (2)"),
-            ("end.", "end. (2)"),
+            ("Readme", "Readme 2"),
+            ("Readme.txt", "Readme 2.txt"),
+            ("a.tar.gz", "a.tar 2.gz"),
+            (".profile", ".profile 2"),
+            ("end.", "end. 2"),
         ] {
-            let new = Form::AS_IT_IS.of(name.as_bytes(), 2);
+            let new = FILE.of(name.as_bytes(), 2);
             assert_eq!(String::from_utf8(new).unwrap(), want);
         }
-        assert_eq!(Form::AS_IT_IS.of(b"\xff", 12), b"_ (12)");
+        assert_eq!(FILE.of(b"\xff", 12), b"_ 12");
+    }
+
+    #[test]
+    fn the_number_of_a_folder_comes_last() {
+        let folder = Form::as_it_is(true);
+        assert_eq!(folder.of(b"d.x", 1), b"d.x");
+        assert_eq!(folder.of(b"d.x", 2), b"d.x 2");
+        let name = format!("{}.x", "n".repeat(253));
+        let short = folder.after(name.as_bytes(), 2, Refused::Length).unwrap();
+        let want = format!("{} 2", "n".repeat(253));
+        assert_eq!(short.of(name.as_bytes(), 2), want.as_bytes());
     }
 
     #[test]
@@ -220,27 +256,21 @@ mod tests {
         assert_eq!(forms(&"n".repeat(143)), [""; 0]);
 
         let name = "\u{e9}".repeat(300);
-        let form = Form::AS_IT_IS.after(name.as_bytes(), 1, Refused::Length);
+        let form = FILE.after(name.as_bytes(), 1, Refused::Length);
         let numbered = form.unwrap().of(name.as_bytes(), 10);
-        let want = format!("{} (10)", "\u{e9}".repeat(250));
+        let want = format!("{} 10", "\u{e9}".repeat(252));
         assert_eq!(numbered, want.as_bytes());
         // one that fits only without its number
         let name = [b'n'; 255];
-        assert_eq!(
-            Form::AS_IT_IS
-                .after(&name, 1, Refused::Length)
-                .unwrap()
-                .limits,
-            3
-        );
-        let form = Form::AS_IT_IS.after(&name, 2, Refused::Length).unwrap();
+        assert_eq!(FILE.after(&name, 1, Refused::Length).unwrap().limits, 3);
+        let form = FILE.after(&name, 2, Refused::Length).unwrap();
         assert_eq!(form.of(&name, 2).len(), 255);
     }
 
     #[test]
     fn a_cut_leaves_no_end_that_the_target_refuses() {
         let name = format!("{}. {}:", "n".repeat(253), "m".repeat(60));
-        let form = Form::AS_IT_IS
+        let form = FILE
             .after(name.as_bytes(), 1, Refused::Length)
             .and_then(|f| f.after(name.as_bytes(), 1, Refused::Characters));
         let new = form.unwrap().of(name.as_bytes(), 1);

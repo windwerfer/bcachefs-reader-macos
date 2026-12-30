@@ -360,7 +360,7 @@ TOO_LARGE = "File too large (os error 27)\n"  # on Linux and on macOS
 TOO_LARGE_CAT = {"command": "cat", "code": 3, "err": "bcm: standard output: " + TOO_LARGE, "out": [r"\Z", ""]}
 UNWRITTEN = dict(GONE, code=3)
 UNWRITTEN_LINE = "bcm: not written: /modes/readonly: out: "
-OTHER_NAME = {"command": "export", "tree": [["rename unseen", "modes/readonly", "readonly (2)"]]}
+OTHER_NAME = {"command": "export", "tree": [["rename unseen", "modes/readonly", "readonly 2"]]}
 HOSTILE_LIES = [
     ("a file has another name, and nothing says so", "v1.40-plain", [OTHER_NAME], "modes/readonly: missing without a word"),
     ("not zeroes after the data", "v1.40-plain", [dict(TOO_LARGE_CAT, bytes="\0" * 4096 + "x")], "cat: exit 3: d0/d1/d2/d3/f0.txt: other content"),
@@ -455,7 +455,7 @@ HOSTILE_TRUTHS = [
      [dict(GONE, code=6, err=ENDED + index(missing=True), list=PARTS % "extents, inodes")],
      "not decided: %s: 1 times in 1 variants, first in: v1.40-plain, image 0" % hostile.UNNAMED),
     ("a file has another name, and the list says so", "v1.40-plain",
-     [dict(OTHER_NAME, list="other name: /modes/readonly -> modes/readonly (2)\n")], "of memory: right 1"),
+     [dict(OTHER_NAME, list="other name: /modes/readonly -> modes/readonly 2\n")], "of memory: right 1"),
     ("wrong data in a file not checked", "v1.40-plain", [DOUBTED], "not decided: %s: 1 times" % hostile.UNCHECKED),
     ("a listing of a damaged index", "v1.40-plain",
      [{"command": "list", "code": 6, "err": index(3), "out": ["-> nowhere", "-> x"]}], "not decided: " + hostile.LISTED),
@@ -1024,7 +1024,7 @@ class Test(unittest.TestCase):
 
     def test_a_mac(self):
         """What a Mac's volume does not take (expected.tsv), on a stand-in that gives it another name."""
-        new = {r"bad-utf8-\xff\xfe": "bad-utf8-__", r"trunc-\xe2\x82": "trunc-__", "Readme": "Readme (2)"}
+        new = {r"bad-utf8-\xff\xfe": "bad-utf8-__", r"trunc-\xe2\x82": "trunc-__", "Readme": "Readme 2"}
         names = "".join("other name: /n/%s -> n/%s\n" % pair for pair in new.items())
         count = "  3 files have another name here than on the disk\n"
         renamed = {"command": "export", "more": count, "list": names,
@@ -1034,7 +1034,7 @@ class Test(unittest.TestCase):
         self.assertEqual(len(volume), 4)
         again = {"command": "export again", "more": count, "list": names}
         self.lie(renamed, again)
-        self.assert_fails("export: other name: n/Readme -> n/Readme\\x20(2)", self.check_quickly(*row))
+        self.assert_fails("export: other name: n/Readme -> n/Readme\\x202", self.check_quickly(*row))
         with mock.patch.object(check, "SYSTEM", "macos"):
             with mock.patch.object(check, "volume", return_value=volume):
                 code, out = self.check_quickly(*row)
@@ -1043,18 +1043,18 @@ class Test(unittest.TestCase):
                     self.assertIn("the volume exported to: " + line, out)
                 self.lie()
                 self.assert_fails("names: export: did not occur", self.check_quickly(*row))
-                readme = "other name: /n/Readme -> n/Readme (2)\n"
+                readme = "other name: /n/Readme -> n/Readme 2\n"
                 for lie, second, failure in (
-                    (dict(renamed, tree=renamed["tree"] + [["unlink unseen", "n/Readme (2)"]]), again, "missing n/Readme"),
-                    (dict(renamed, tree=renamed["tree"] + [["append", "n/Readme (2)", "x"]]), again, "n/Readme: size image"),
+                    (dict(renamed, tree=renamed["tree"] + [["unlink unseen", "n/Readme 2"]]), again, "missing n/Readme"),
+                    (dict(renamed, tree=renamed["tree"] + [["append", "n/Readme 2", "x"]]), again, "n/Readme: size image"),
                     (dict(renamed, list=names.replace(readme, "")), again, "missing without a word: n/Readme"),
-                    (dict(renamed, list=names.replace("Readme (2)", "Readme (3)")), again, "only in bcm: n/Readme\\x20(2)"),
+                    (dict(renamed, list=names.replace("Readme 2", "Readme 3")), again, "only in bcm: n/Readme\\x202"),
                     (dict(renamed, list=names + "other name: /n/plain.txt -> n/x\n"), again, "4 lines on other names in the list, and 3"),
                     (dict(renamed, more=""), again, "files with another name: 0 in the last words, not 3"),
                     (dict(renamed, code=7), again, "export: exit 7 instead of 0"),
                     (renamed, dict(again, list=""), "again: its list has not the same other names"),
                     (renamed, dict(again, more=""), "files with another name: 0 in the last words, not 3"),
-                    (renamed, dict(again, tree=[["write", "n/Readme (3)", ""]]), "again: changed n/Readme\\x20(3)"),
+                    (renamed, dict(again, tree=[["write", "n/Readme 3", ""]]), "again: changed n/Readme\\x203"),
                 ):
                     with self.subTest(failure):
                         self.lie(lie, second)
@@ -1070,11 +1070,11 @@ class Test(unittest.TestCase):
 
     def test_own_names(self):
         """Which file of an export is which of the image."""
-        entries = {p: p for p in (b"a (2)", b"d (2)", b"d (2)/x", b"d (2)/y (2)", b"b -> c_", b"e")}
+        entries = {p: p for p in (b"a 2", b"d 2", b"d 2/x", b"d 2/y 2", b"b -> c_", b"e")}
         lists = b"".join(b"other name: /%s\n" % line for line in (
-            b"a -> a (2)", b"d -> d (2)", b"d/y -> d (2)/y (2)", rb"b -> c\xff -> b -> c_", b"f -> g", b"e -> e"))
+            b"a -> a 2", b"d -> d 2", b"d/y -> d 2/y 2", rb"b -> c\xff -> b -> c_", b"f -> g", b"e -> e"))
         got, other = check.own_names(entries, lists)
-        self.assertEqual(got, {b"a": b"a (2)", b"d": b"d (2)", b"d/x": b"d (2)/x", b"d/y": b"d (2)/y (2)",
+        self.assertEqual(got, {b"a": b"a 2", b"d": b"d 2", b"d/x": b"d 2/x", b"d/y": b"d 2/y 2",
                                b"b -> c\xff": b"b -> c_", b"e": b"e"})
         self.assertEqual(len(other), 4)
 

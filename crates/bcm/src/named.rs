@@ -101,8 +101,8 @@ pub struct Given {
     new: HashMap<usize, Vec<u8>>,
     /// The entry that has a new name, by its directory and the name, folded().
     owners: HashMap<(usize, String), usize>,
-    /// The first number that may be free, by the directory and the name without one:
-    /// none is tried again and again, however many names come to the same one.
+    /// The first number that may be free, by the directory and the name with the first
+    /// one: none is tried again and again, however many names come to the same one.
     next: HashMap<(usize, String), u64>,
     told: HashSet<usize>,
 }
@@ -153,7 +153,7 @@ impl Numbers {
 
     /// The next one for @name in @dir: this one is taken, and @always if for any entry.
     pub fn go_on(&mut self, given: &mut Given, dir: usize, name: &[u8], always: bool) {
-        let key = (dir, folded(&self.form.of(name, 1)));
+        let key = (dir, folded(&self.form.of(name, 2)));
         if self.n == 1 {
             self.n = given.next.get(&key).copied().unwrap_or(2);
             return;

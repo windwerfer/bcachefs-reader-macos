@@ -89,11 +89,11 @@ case "$command" in
     mkdir "$2/lost+found"
     [[ "$export" = 0 ]] || echo "a list" > "$2/bcm-skipped.txt"
     if [[ "$name" = names ]]; then
-      mv "$2/hello.txt" "$2/hello (2).txt"
-      printf '%s\n' "there already: /x: left as it is" "other name: /hello.txt -> hello (2).txt" > "$2/bcm-skipped.txt"
+      mv "$2/hello.txt" "$2/hello 2.txt"
+      printf '%s\n' "there already: /x: left as it is" "other name: /hello.txt -> hello 2.txt" > "$2/bcm-skipped.txt"
     fi
     [[ "$lie" != export-unlisted ]] || rm "$2/bcm-skipped.txt"
-    [[ "$lie" != export-name ]] || mv "$2/hello (2).txt" "$2/hello (3).txt"
+    [[ "$lie" != export-name ]] || mv "$2/hello 2.txt" "$2/hello 3.txt"
     [[ "$lie" != export-answer ]] || echo x >> "$2/hello.txt"
     [[ "$lie" != export-missing ]] || rm "$2/hello.txt"
     damaged
@@ -146,8 +146,8 @@ sample() {
 }
 sample sound 0 0 0
 sample names 0 0 0
-sed '/^f/s|\./hello\.txt$|./hello (2).txt|' "$WORK/kit/samples/names/mount" | LC_ALL=C sort > "$WORK/kit/samples/names/export-case"
-echo "other name: /hello.txt -> hello (2).txt" > "$WORK/kit/samples/names/names-case"
+sed '/^f/s|\./hello\.txt$|./hello 2.txt|' "$WORK/kit/samples/names/mount" | LC_ALL=C sort > "$WORK/kit/samples/names/export-case"
+echo "other name: /hello.txt -> hello 2.txt" > "$WORK/kit/samples/names/names-case"
 sample damaged 6 6 6
 echo /ghost > "$WORK/kit/samples/damaged/refused"
 echo "f unreadable ./ghost" | LC_ALL=C sort -o "$WORK/kit/samples/damaged/mount" - "$WORK/kit/samples/damaged/mount"

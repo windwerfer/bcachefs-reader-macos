@@ -130,3 +130,6 @@ One short entry per finished piece of work, append-only, oldest first.
   without another loss there was no list. `check.py` expects it. Unit tests on Linux, `test-check.sh` with the stand-in.
 - 2026-12-30, goal 3: `bcm export` leaves no file out for its name: lookalikes, a number or a cut, listed as old and new, and found again by the next export
   and by `--rescue`. Unit tests with stand-ins on Linux; `check.py` and the kit expect it on a Mac, tried with their stand-ins only; no Mac, FAT or exFAT yet.
+- 2026-12-30, goal 3: a second `bcm export` into a folder is as honest as the first: it says again what nobody can check (exit 6), names what something of another
+  kind stands for (exit 7), and leaves the dates of folders alone to which it adds nothing. New folders have their rights for others at once ([G88](../gaps.md)).
+  Numbers in names are written as Finder does. Unit tests on Linux, two images by hand, `check.py` with its stand-in only; no Mac yet.

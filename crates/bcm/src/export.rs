@@ -9,7 +9,7 @@ use crate::host::{
     single,
 };
 use crate::lost::{Lost, saved_name};
-use crate::named::{Given, Names, Numbers, Spelled, folded};
+use crate::named::{Given, Names, Numbers, Spelled, folded, may_be_one};
 use crate::out::{Out, gone, has_no_room, is_full, removed, written};
 use crate::plan::{Plan, Planned, TOP};
 use crate::report::{Report, Taken};
@@ -560,7 +560,7 @@ impl<'a> Export<'a> {
             }
             !(there.linked || empty)
                 || spelled.of(there).len() == 1
-                || folded(first) == folded(&spot.name)
+                || may_be_one(first, &spot.name)
         })
     }
 
@@ -2713,6 +2713,31 @@ mod tests {
         assert_eq!(code, 0, "{said}");
         let there = format!("\n  {} files were there already ", to.holds().len() - 1);
         assert!(said.contains(&there), "{said}");
+    }
+
+    #[test]
+    fn an_accent_written_in_two_ways_is_one_name_also_of_a_file_with_several() {
+        let to = holding("linked-accent", &[("e\u{301}", b"1")]);
+        std::fs::hard_link(to.0.join("e\u{301}"), to.0.join("other")).unwrap();
+        for name in ["e\u{301}", "other"] {
+            let file = File::options().write(true).open(to.0.join(name)).unwrap();
+            set_time(&file, (DATE as i64, 0)).unwrap();
+        }
+        let img = TestTree::new()
+            .file("e\u{301}", b"1")
+            .changed_at("e\u{301}", DATE)
+            .file("\u{e9}", b"2")
+            .changed_at("\u{e9}", DATE);
+        for there in ["1 file was", "2 files were"] {
+            let (code, said) = exported_by(&AppleLike, &img, &to);
+            assert_eq!(code, 0, "{said}");
+            assert!(
+                said.contains(&format!("\n  {there} there already")),
+                "{said}"
+            );
+            assert_eq!(without_lists(&to), ["e\u{301}", "other", "\u{e9} (2)"]);
+        }
+        assert_eq!(to.read("\u{e9} (2)"), b"2");
     }
 
     #[test]

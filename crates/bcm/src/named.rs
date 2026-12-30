@@ -13,6 +13,26 @@ pub fn folded(name: &[u8]) -> String {
     String::from_utf8_lossy(name).to_lowercase()
 }
 
+/// Whether @a and @b can lead to one file where neither the case counts nor how an accent is
+/// written: as one character, or as a mark of its own. Without tables of all characters this
+/// can say so of two names that end alike and differ in more than that, but only if one has
+/// such a mark.
+pub fn may_be_one(a: &[u8], b: &[u8]) -> bool {
+    // accents, the parts of Korean syllables, and the marks of Japanese ones
+    let mark =
+        |c| matches!(c, '\u{300}'..='\u{36f}' | '\u{1100}'..='\u{11ff}' | '\u{3099}'..='\u{309a}');
+    let plain_end = |name: &str| {
+        let end = name.rsplit(|c: char| !c.is_ascii()).next();
+        end.map_or(String::new(), str::to_owned)
+    };
+    let (a, b) = (folded(a), folded(b));
+    a == b
+        || !a.is_ascii()
+            && !b.is_ascii()
+            && (a.contains(mark) || b.contains(mark))
+            && plain_end(&a) == plain_end(&b)
+}
+
 /// The names that the image has in a directory, exported or not.
 #[derive(Default)]
 pub struct Names {
@@ -143,5 +163,29 @@ impl Numbers {
         if self.all_taken {
             given.next.insert(key, self.n);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_with_its_accents_written_either_way_can_be_one() {
+        let one = |a: &str, b: &str| {
+            assert_eq!(
+                may_be_one(a.as_bytes(), b.as_bytes()),
+                may_be_one(b.as_bytes(), a.as_bytes())
+            );
+            may_be_one(a.as_bytes(), b.as_bytes())
+        };
+        assert!(one("A.txt", "a.TXT"));
+        assert!(one("a\u{e9}.txt", "ae\u{301}.TXT"));
+        assert!(one("\u{ac00}", "\u{1100}\u{1161}"));
+        assert!(one("\u{304c}", "\u{304b}\u{3099}"));
+        assert!(!one("a", "b"));
+        assert!(!one("e.txt", "e\u{301}.txt"));
+        assert!(!one("\u{e9}.txt", "\u{fc}.txt"));
+        assert!(!one("\u{e9}1", "e\u{301}2"));
     }
 }

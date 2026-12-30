@@ -19,6 +19,9 @@ Engineering choices agents made on their own, dated, newest first, one or two li
 - 2026-12-30: A file that is there already has a different date only if it is more than 2 seconds away from the image's (FAT keeps every other second),
   and not one hour, give or take those 2 seconds (FAT keeps local time, which some systems read an hour off after summer time). Of an image's date before
   1980-01-02 or after 2038-01-19 nothing is said, as not every target can hold it, and nothing of a file whose size and date may be damaged.
+- 2026-12-30: A file or link that is there already is said to be "not checked" in every later export too, by what the image says of it (its extents are
+  looked up, no data is read), exit 6: "312 files that were there already could not be checked." It counts as there already. One known to be damaged by
+  its metadata is "not read", with what has its name left alone, and not counted as there already. One damaged only in its data is not found so.
 - 2026-12-30: What an export finds in the target under the name of an entry is that entry's from then on, so README and Readme are "the same name" in a second
   export too, and not both "there already". They are two files if the folder there spells both, whatever inode numbers it gives (FAT on a Mac gives
   all empty files one). Of a file with several names there, names that end alike in ASCII are taken for one if one has an accent as a mark of its own:

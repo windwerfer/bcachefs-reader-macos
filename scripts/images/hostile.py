@@ -387,7 +387,7 @@ class Attack:
         count = re.search(rb"(\d+) files? ", said)
         n = int(count[1]) if count else 0
         missing = said.endswith(MISSING)
-        if len(found) > 1 or said and said != check.sentence(n, command == "export", missing):
+        if len(found) > 1 or said and said != check.sentence(n, "copied" if command == "export" else None, missing):
             self.wrong(command, a, "other words on the index: %r" % found)
         if said and a.code not in SAYS_READ and not (a.code == check.NOT_FOUND and command == "cat"):
             self.wrong(command, a, "the index is said to be damaged, but not by the exit code")

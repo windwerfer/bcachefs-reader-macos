@@ -349,7 +349,7 @@ impl<'a> Export<'a> {
                 report.unwritten(&path, why);
             }
             Failed::Bad(kept, why) => report.damaged_file(&path, kept, why),
-            Failed::There(taken) => report.there(&path, &taken, &self.with_all_in(e)),
+            Failed::There(taken) => self.there(e, taken, report),
             Failed::Name(why) => report.refused_name(&path, why + &self.with_all_in(e)),
             Failed::Unnamed(why, part) => report.unwritten(
                 &path,
@@ -373,6 +373,31 @@ impl<'a> Export<'a> {
             }
         }
         Ok(())
+    }
+
+    /// @e left out, as its name was @taken in the target. What a first export says against
+    /// a file or link a later one says too, but no file is read for it.
+    fn there(&mut self, e: &Planned, taken: Taken, report: &mut Report<'_>) {
+        let mut lost = self.lost();
+        // of a folder it was said already
+        if e.kind != Kind::Dir {
+            self.suspect(e, &mut lost);
+        }
+        let path = self.shown(e);
+        if lost.is_damaged() {
+            let why = lost.skipped() + "; what has its name in the target is left as it is";
+            return report.damaged_file(&path, false, why);
+        }
+        let taken = match taken {
+            // what the image says of a file in doubt can be what is wrong
+            Taken::Differs(_) if lost.verdict().is_some() => Taken::Alike,
+            taken => taken,
+        };
+        report.there(&path, &taken, &self.with_all_in(e));
+        if !matches!(taken, Taken::OtherKind(_)) && lost.verdict().is_some() {
+            self.files.unchecked_there += 1;
+            self.note(e, lost.evidence, report);
+        }
     }
 
     /// The path of @e in the image, whole.
@@ -639,17 +664,11 @@ impl<'a> Export<'a> {
             return Taken::Alike;
         }
         let size = there.size != e.inode.bi_size;
-        let what = match (size, one_date(there.time, self.img.time(e.inode.bi_mtime))) {
-            (true, false) => "size and date",
-            (true, true) => "size",
-            (false, false) => "date",
-            (false, true) => return Taken::Alike,
-        };
-        // what the image says of a file in doubt can be what is wrong
-        let mut lost = self.lost();
-        match self.doubted_size(e, &mut lost) {
-            true => Taken::Alike,
-            false => Taken::Differs(what),
+        match (size, one_date(there.time, self.img.time(e.inode.bi_mtime))) {
+            (true, false) => Taken::Differs("size and date"),
+            (true, true) => Taken::Differs("size"),
+            (false, false) => Taken::Differs("date"),
+            (false, true) => Taken::Alike,
         }
     }
 
@@ -2668,11 +2687,13 @@ mod tests {
                 img = img.unverified("f");
             }
             let (code, said) = exported(&img, &to);
-            assert_eq!(code, 0, "{said}");
+            assert_eq!(code, if doubt { 6 } else { 0 }, "{said}");
             assert_eq!(img.reads(), 0);
             assert_eq!(to.read("f"), size);
             let list = list(&to);
-            let why = list[0].strip_prefix("there already: /f: left as it is");
+            assert_eq!(list.len(), 1 + usize::from(doubt), "{list:?}");
+            let line = list.last().unwrap();
+            let why = line.strip_prefix("there already: /f: left as it is");
             let differs = said.contains(". It has a different size or date.\n");
             assert_eq!(differs, why != Some(""), "{said}");
             why.unwrap().to_owned()
@@ -2697,6 +2718,85 @@ mod tests {
         }
         // the image's own size and date may be wrong
         assert_eq!(compared(b"22", now + 9, DATE, true), "");
+    }
+
+    #[test]
+    fn a_later_export_says_again_what_nobody_can_check() {
+        let img = || {
+            TestTree::new()
+                .file("a", b"1")
+                .unverified("a")
+                .file("b", b"2")
+                .dir("d")
+                .wrong_entry("d")
+                .file("d/f", b"3")
+                .symlink("l", b"a")
+                .unverified("l")
+        };
+        let not_checked = |list: Vec<String>| -> Vec<String> {
+            let lines = list.into_iter();
+            lines.filter(|l| l.contains("not checked: ")).collect()
+        };
+        let to = Scratch::new("doubt-again");
+        let (code, said) = exported(&img(), &to);
+        assert_eq!(code, 6, "{said}");
+        let first = not_checked(list(&to));
+        assert_eq!(first.len(), 4, "{first:?}");
+        std::fs::remove_file(to.0.join("bcm-skipped.txt")).unwrap();
+
+        let again = img();
+        let (code, said) = exported(&again, &to);
+        assert_eq!(code, 6, "{said}");
+        assert_eq!(again.reads(), 1, "only where the link leads");
+        assert_eq!(
+            lines(&said),
+            [
+                "Export finished with errors.",
+                "  4 files were there already and were left as they are",
+                "  (list: bcm-skipped.txt)",
+                "Part of the disk's index is damaged. 3 files that were there already could not \
+                 be checked.",
+            ]
+        );
+        assert_eq!(not_checked(list(&to)), first);
+
+        // one that goes on after an interrupted one
+        std::fs::remove_file(to.0.join("a")).unwrap();
+        std::fs::remove_file(to.0.join("d/f")).unwrap();
+        let (code, said) = exported(&img(), &to);
+        assert_eq!(code, 6, "{said}");
+        assert!(
+            said.ends_with(
+                " 2 files were copied that could not be checked. 1 file that was there already \
+                 could not be checked.\n"
+            ),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn a_damaged_file_is_named_also_if_its_name_is_there() {
+        let to = holding("damaged-there", &[("f", b"mine"), ("g/x", b"mine")]);
+        let img = TestTree::new()
+            .file("f", b"1")
+            .cut_off_file("f")
+            .file("g", b"1")
+            .cut_off_file("g");
+        for how in [WHOLE, RESCUE] {
+            let (code, said) = ended(|report| export(&img, &System, &[], &to.0, how, report));
+            assert_eq!(code, 6, "{said}");
+            let line = |path| {
+                format!(
+                    "not read: /{path}: damaged: {CUT_OFF}; what has its name in the target is \
+                     left as it is"
+                )
+            };
+            assert_eq!(list(&to), [line("f"), line("g")]);
+            assert!(said.contains("\n  2 damaged files skipped\n"), "{said}");
+            assert!(!said.contains("there already"), "{said}");
+            assert_eq!(without_lists(&to), ["f", "g/", "g/x"]);
+            assert_eq!(to.read("f"), b"mine");
+        }
     }
 
     #[test]

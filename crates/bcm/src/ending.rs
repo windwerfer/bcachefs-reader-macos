@@ -14,6 +14,8 @@ pub struct Good {
     pub absent: u64,
     /// And those left out that nobody can check, which are none of the good ones.
     pub unchecked: u64,
+    /// Files and links that the target had already and that nobody can check.
+    pub unchecked_there: u64,
 }
 
 /// What an export came to.
@@ -32,7 +34,8 @@ pub struct Ending {
     pub damaged: u64,
     /// Those of them of which a part was kept.
     pub parts: u64,
-    /// Files and links that nobody can check, as the index is damaged, copied or left out.
+    /// Files and links that nobody can check, as the index is damaged: copied, there already
+    /// or left out.
     pub unchecked: u64,
     /// What there is to say of the damage of the image, a line each.
     pub damage: Vec<String>,
@@ -56,7 +59,7 @@ pub struct Ending {
 }
 
 /// @n of something: @one, or @many.
-fn count(n: u64, one: &str, many: &str) -> String {
+pub fn count(n: u64, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
@@ -237,9 +240,14 @@ impl Ending {
                 "files skipped that cannot be read",
             ),
             (
-                self.unchecked - self.good.unchecked,
+                self.unchecked - self.good.unchecked - self.good.unchecked_there,
                 "file copied that could not be checked",
                 "files copied that could not be checked",
+            ),
+            (
+                self.good.unchecked_there,
+                "file that was there already could not be checked",
+                "files that were there already could not be checked",
             ),
             (
                 self.good.unchecked,
@@ -541,7 +549,12 @@ mod tests {
         let said = end.text(state, "");
         assert!(said.contains("\n  1 file left out that could not be checked\n"));
         assert!(!said.contains(" copied that "), "{said}");
-        end.good.unchecked = 0;
+        (end.good.unchecked, end.good.unchecked_there) = (0, 1);
+        let said = end.text(state, "");
+        let there = "\n  1 file that was there already could not be checked\n";
+        assert!(said.contains(there), "{said}");
+        assert!(!said.contains(" copied that "), "{said}");
+        end.good.unchecked_there = 0;
         (end.parts, end.rescue) = (1, true);
         assert_eq!(
             end.text(state, ""),

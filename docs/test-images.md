@@ -33,7 +33,7 @@ them. A bundle holds answers only if every check passed when it was made; withou
 | `cat` | the hash of up to 40 files a row (5 if encrypted, 10 of `trust`); a path that is not there: exit code 5; in the row `casefold`, other cases |
 | `subvolumes` | the text that follows from the generator's operations |
 | `show-super` | upstream's text, but for the part about the host's disk |
-| `export`, only with `--export` | everything it wrote, compared with the manifest: next section. Then once more into the same folder: nothing changes, all of it is counted as there already, none of it is called different |
+| `export`, only with `--export` | everything it wrote, compared with the manifest: next section. Then once more into the same folder: nothing changes, all of it is counted as there already, none of it is called different, and what could not be checked is said again with the same exit code |
 | `export --rescue`, only with `--export` | the rows below: what it saved, under which name, with whose data |
 | refusals | exit code, message, and no output |
 | every row but `unclean` | no answer says that changes were cut off or left out, or that data was lost earlier: nothing of the journal is lost, in `cut-off` neither |

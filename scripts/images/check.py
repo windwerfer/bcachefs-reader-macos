@@ -516,11 +516,12 @@ def unchecked(lists):
     return sum(what == b"not checked" for what, _, _ in NAMED.findall(lists))
 
 
-def sentence(files, copied, missing):
-    """What bcm says once of a damaged index: of @files that could not be checked, @copied or not, and whether files may
-    be @missing."""
+def sentence(files, given, missing):
+    """What bcm says once of a damaged index: of @files that could not be checked, "copied" or "there" before as @given
+    says, and whether files may be @missing."""
     many = files != 1
-    done = (" were copied that" if many else " was copied that") if copied else ""
+    done = {"copied": (" was copied that", " were copied that"),
+            "there": (" that was there already", " that were there already")}.get(given, ("", ""))[many]
     text = ". %d file%s%s could not be checked" % (files, "s" if many else "", done) if files else ""
     return ("Part of the disk's index is damaged%s%s." % (text, ", and files may be missing" if missing else "")).encode()
 
@@ -605,12 +606,12 @@ class Row:
         superblock of a refused row may say anything."""
         return "unclean" not in self.flags and self.name not in REFUSED
 
-    def index(self, command, err, *files, copied=False):
+    def index(self, command, err, *files, given=None):
         """That a row of INDEXED says once that its index is damaged, with one of the numbers @files of what could not be
         checked, and in the right words. ask() sees to the other rows."""
         if self.name not in INDEXED:
             return
-        want, got = [sentence(n, copied, INDEXED[self.name]) for n in files], SENTENCE.findall(err)
+        want, got = [sentence(n, given, INDEXED[self.name]) for n in files], SENTENCE.findall(err)
         if len(got) != 1 or got[0] not in want:
             self.differs(command, "of the index it says %s, not %s" % (
                 " and ".join(ascii(g.decode("utf-8", "replace")) for g in got) or "nothing", ascii(want[0].decode())))
@@ -891,7 +892,7 @@ class Row:
                 if what in ("not read",) + UNCHECKED and path != DAMAGED.get(self.name):
                     self.differs("export", "%s: %s" % (what, esc(path)))
         self.counted("export", a.err, counts)
-        self.index("export", a.err, unchecked(lists), copied=True)
+        self.index("export", a.err, unchecked(lists), given="copied")
         self.details("export", lists)
         self.said("export", a.err + lists)
 
@@ -903,13 +904,16 @@ class Row:
 
     def again(self, first, out, got, lists):
         """That a second export into @out, which holds @got of the @first one, changes nothing, counts all of it as there
-        already and calls none of it different. It ends as the first one did; but if that only copied what nobody can
-        check, there is nothing to say of files that are there."""
+        already and calls none of it different. It ends as the first one did, and says the same of what nobody can
+        check."""
         a = self.ask("export", IMAGE, out)
-        kinds = {what for what, _ in named(lists)}
-        if a.code != first.code and not (a.code == OK and kinds and kinds <= {"not checked", "not supported"}):
+        if a.code != first.code:
             self.differs("export", "again: exit %d, not %d" % (a.code, first.code), ": " + tail(a.err))
         after, both = exported(out)
+        old, new = (sorted(line for line in NAMED.findall(text) if line[0].decode() in UNCHECKED) for text in (lists, both))
+        if new != sorted(old * 2):
+            self.differs("export", "again: its list has not the same that was not checked")
+        self.index("export", a.err, unchecked(lists), given="there")
         for path in sorted(p for p in set(got) | set(after) if got.get(p) != after.get(p)):
             self.differs("export", "again: changed " + esc(path))
         there = sum(e["kind"] in "fl" for e in got.values())

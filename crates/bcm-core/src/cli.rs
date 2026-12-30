@@ -29,7 +29,7 @@ Reads a bcachefs image file, read-only.
 Export replaces nothing in dir: a file or link that is there already is left as it is, a
 folder that is there gets what it lacks. So after an interrupted export the same command
 copies the rest. The end says how many files were there, and how many of them have a
-different size or date; the list names them. No content is compared, and none of this
+different size or date; the list names them. No content is compared, and none of that
 changes the exit code.
 
 Export writes holes and zero blocks sparse where the host can, and cat gives holes as
@@ -48,7 +48,8 @@ names: a damaged file is NAME.incomplete, each part at its place, zeroes for wha
 could not be read.
 If part of the disk's index is damaged, nobody can tell whether the files that it leads
 to are right. They are copied like all others, but not by --rescue alone; the end says
-once how many there are, the list names them, and the exit code is 6.
+once how many there are, the list names them, and the exit code is 6. Every later export
+into the same dir says so again of those that are there.
 bcm repairs nothing. Copy a dying disk with ddrescue first, then
 give bcm the copy. A disk pulled out while in use, or a power cut, can cut off the last
 changes: bcm reads the state before them and says so, exit code 0. If the newest changes

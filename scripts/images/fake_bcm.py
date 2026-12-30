@@ -59,12 +59,12 @@ def export_again(out):
     return FINISHED + said * bool(there)
 
 
-def write_list(out, text, details):
+def write_list(out, text, details, name="bcm-skipped.txt"):
     """The list of what is not there or not checked: all @text names, without `bcm: `, after the @details of the index."""
     lines = [details] * bool(details) + [
         line[5:] for line in text.splitlines(True) if re.match("bcm: (folder )?not (read|checked|supported): /", line)]
     if lines:
-        with open(os.path.join(out, "bcm-skipped.txt"), "w", encoding="utf-8") as f:
+        with open(os.path.join(out, name), "w", encoding="utf-8") as f:
             f.writelines(lines)
 
 
@@ -114,7 +114,9 @@ def answer(command, args, secret):
         write_list(args[0], text, row["details"])
         return code, b"", in_short(text)
     if command == "export again":
-        return code, b"", in_short(says + row["says_export"]) + export_again(args[0])
+        text = re.sub(r"(files? )(was|were) copied that", r"\1that \2 there already", says + row["says_export"])
+        write_list(args[0], text, row["details"], "bcm-skipped-2.txt")
+        return code, b"", in_short(text) + export_again(args[0])
     if command == "rescue":
         export(row["rescue"], args[0])
         write_list(args[0], row["saved"], row["details"])

@@ -3,7 +3,7 @@
 //! all of them counted at the end, and which error the command ends with.
 
 use crate::damage::{Damage, State, index_damaged};
-use crate::ending::{Ending, Good};
+use crate::ending::{Ending, Good, count};
 use bcm_core::error::{Class, Error, Result};
 use bcm_core::names::shorten;
 use std::fmt::Display;
@@ -437,14 +437,33 @@ impl<'a> Report<'a> {
         };
         let state = damage.as_ref().map_or(State::Healthy, Damage::state);
         // a rescue of damaged files alone leaves them out
-        let copied = (self.ending.as_ref()).is_some_and(|e| e.good.unchecked == 0);
-        let files = (self.unchecked != 0).then(|| match (copied, self.unchecked) {
-            (true, 1) => "1 file was copied that could not be checked".into(),
-            (true, n) => format!("{n} files were copied that could not be checked"),
-            (false, 1) => "1 file could not be checked".into(),
-            (false, n) => format!("{n} files could not be checked"),
-        });
-        let files = files.as_deref();
+        let (left, there) = match &self.ending {
+            Some(e) => (e.good.unchecked, e.good.unchecked_there),
+            None => (self.unchecked, 0),
+        };
+        let files: Vec<_> = [
+            (
+                self.unchecked - left - there,
+                "file was copied that could not be checked",
+                "files were copied that could not be checked",
+            ),
+            (
+                there,
+                "file that was there already could not be checked",
+                "files that were there already could not be checked",
+            ),
+            (
+                left,
+                "file could not be checked",
+                "files could not be checked",
+            ),
+        ]
+        .into_iter()
+        .filter(|&(n, ..)| n != 0)
+        .map(|(n, one, many)| count(n, one, many))
+        .collect();
+        let files = files.join(". ");
+        let files = (!files.is_empty()).then_some(&*files);
         let damage = match damage {
             Some(damage) => damage.lines(files),
             None if self.unchecked + self.unchecked_folders != 0 => {
@@ -588,6 +607,7 @@ mod tests {
         left_out: 0,
         absent: 0,
         unchecked: 0,
+        unchecked_there: 0,
     };
 
     /// An export's list, and all it said, that met what @met notes.

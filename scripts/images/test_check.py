@@ -52,8 +52,8 @@ NODE = ["many/d06/f48.txt", "many/d06/f49.txt"] + [
     p for d in ("07", "08", "09") for p in ["many/d" + d] + ["many/d%s/f%02d.txt" % (d, i) for i in range(50)]]
 
 
-def index(files=0, copied=False, missing=False):
-    return "bcm: %s\n" % check.sentence(files, copied, missing).decode()
+def index(files=0, given=None, missing=False):
+    return "bcm: %s\n" % check.sentence(files, given, missing).decode()
 
 
 # (what is tried, row, the lie, the failure it must give). Together they try each comparison of check.py.
@@ -237,10 +237,10 @@ EXPORT_LIES = [
     ("planned damage: one not checked is not named", "wrong-entries", {"unlisted": "/names/to-file: "},
      "export: of the index it says"),
     ("the same, and the number fits", "wrong-entries",
-     {"unlisted": "/names/to-file: ", "unsaid": "index is damaged", "more": index(5, True)},
+     {"unlisted": "/names/to-file: ", "unsaid": "index is damaged", "more": index(5, "copied")},
      "in expected.tsv: not checked: names/to-file"),
     ("planned damage: files may be missing, for nothing", "wrong-entries",
-     {"unsaid": "index is damaged", "more": index(6, True, True)}, "export: of the index it says"),
+     {"unsaid": "index is damaged", "more": index(6, "copied", True)}, "export: of the index it says"),
     ("planned damage: a part of the index", "wrong-entries", {"list": "Damaged parts of the index: btrees: inodes\n"},
      "export: the list says of the index"),
     ("a damaged node: other data", "damaged-inodes", {"tree": [["append", "many/d07/f03.txt", "x"]]},
@@ -248,15 +248,15 @@ EXPORT_LIES = [
     ("a damaged node: a file of it is missing", "damaged-inodes", {"tree": [["unlink unseen", "many/d07/f03.txt"]]},
      "export: missing many/d07/f03.txt"),
     ("a damaged node: not a word", "damaged-inodes", {"unsaid": "index is damaged"}, "export: of the index it says nothing"),
-    ("a damaged node: another number", "damaged-inodes", {"unsaid": "index is damaged", "more": index(151, True, True)},
+    ("a damaged node: another number", "damaged-inodes", {"unsaid": "index is damaged", "more": index(151, "copied", True)},
      "export: of the index it says"),
     ("a damaged node: files may be missing, unsaid", "damaged-inodes",
-     {"unsaid": "index is damaged", "more": index(152, True)}, "export: of the index it says"),
+     {"unsaid": "index is damaged", "more": index(152, "copied")}, "export: of the index it says"),
     ("a damaged node: a file is not in the list", "damaged-inodes",
-     {"unlisted": "/many/d09/f49.txt: ", "unsaid": "index is damaged", "more": index(151, True, True)},
+     {"unlisted": "/many/d09/f49.txt: ", "unsaid": "index is damaged", "more": index(151, "copied", True)},
      "export: does not name as not checked: many/d09/f49.txt"),
     ("a damaged node: a good file is in the list", "damaged-inodes",
-     {"list": "not checked: /cut/good.bin: x\n", "unsaid": "index is damaged", "more": index(153, True, True)},
+     {"list": "not checked: /cut/good.bin: x\n", "unsaid": "index is damaged", "more": index(153, "copied", True)},
      "export: not checked: cut/good.bin"),
     ("a damaged node: a file is named on stderr", "damaged-inodes", {"more": "bcm: not checked: /many/d07/f03.txt: x\n"},
      "export: not checked: many/d07/f03.txt: on stderr"),
@@ -299,6 +299,12 @@ EXPORT_LIES = [
 AGAIN_LIES = [
     ("another exit code", "v1.40-plain", {"code": 3}, "export: again: exit 3, not 0"),
     ("damage is not said again", "cut-off", {"code": 0}, "export: again: exit 0, not 6"),
+    ("what nobody can check is called good", "damaged-inodes", {"code": 0}, "export: again: exit 0, not 6"),
+    ("what nobody can check is called copied", "damaged-inodes",
+     {"unsaid": "; that were there already", "more": "bcm: Part of the disk's index is damaged. 3 files were copied that could not be checked.\n"},
+     "export: of the index it says "),
+    ("what nobody can check is not listed", "damaged-inodes", {"unlisted": "^not checked: "},
+     "export: again: its list has not the same that was not checked"),
     ("a file is overwritten", "v1.40-plain", {"tree": [["append", "d0/d1/d2/d3/f0.txt", "x"]]},
      "export: again: changed d0/d1/d2/d3/f0.txt"),
     ("a folder gets another mode", "v1.40-plain", {"tree": [["chmod", "modes", 0o700]]}, "export: again: changed modes"),
@@ -332,7 +338,7 @@ RESCUE_LIES = [
      "in expected.tsv: not checked: links/a/lost"),
     ("files that nobody can check are not counted", "wrong-entries", {"unsaid": "index is damaged", "more": index()},
      "rescue: of the index it says"),
-    ("files that are not there are counted as copied", "damaged-inodes", {"unsaid": "index is damaged", "more": index(152, True, True)},
+    ("files that are not there are counted as copied", "damaged-inodes", {"unsaid": "index is damaged", "more": index(152, "copied", True)},
      "rescue: of the index it says"),
     ("one is not in the list", "cut-off", {"unlisted": "/cut/inserted.bin: "},
      "rescue: not read: cut/inserted.bin: not in the list"),
@@ -348,7 +354,7 @@ GONE = {"command": "export", "tree": [READONLY, ["unlink unseen", "modes/readonl
 ENDED = "bcm: Export finished with errors.\n"
 PARTS = "Damaged parts of the index: btrees: %s\n"
 WRONG = {"command": "export", "code": 6, "tree": [READONLY, ["append", "modes/readonly", "x"]]}
-DOUBTED = dict(WRONG, err=ENDED + index(1, True), list="not supported: /special-fifo: x\nnot checked: /modes/readonly: x\n")
+DOUBTED = dict(WRONG, err=ENDED + index(1, "copied"), list="not supported: /special-fifo: x\nnot checked: /modes/readonly: x\n")
 SAVED_ONE = {"command": "rescue", "tree": [["write", "x.incomplete", "x"]]}
 TOO_LARGE = "File too large (os error 27)\n"  # on Linux and on macOS
 TOO_LARGE_CAT = {"command": "cat", "code": 3, "err": "bcm: standard output: " + TOO_LARGE, "out": [r"\Z", ""]}
@@ -401,10 +407,10 @@ HOSTILE_LIES = [
      "export: exit 0: modes/readonly: perm, size, mtime, sha256: named, but not by the exit code"),
     ("wrong data, not checked, without the sentence", "v1.40-plain", [dict(DOUBTED, err=ENDED)],
      "export: exit 6: modes/readonly: perm, size, mtime, sha256: named, but not by the exit code"),
-    ("wrong data, not checked, another number", "v1.40-plain", [dict(DOUBTED, err=ENDED + index(2, True))],
+    ("wrong data, not checked, another number", "v1.40-plain", [dict(DOUBTED, err=ENDED + index(2, "copied"))],
      "export: exit 6: 2 files not checked, but 1 in the list"),
     ("wrong data, not checked, other words", "v1.40-plain", [dict(DOUBTED, err=ENDED + index(1))], "other words on the index"),
-    ("wrong data, not checked, said twice", "v1.40-plain", [dict(DOUBTED, err=ENDED + index(1, True) * 2)],
+    ("wrong data, not checked, said twice", "v1.40-plain", [dict(DOUBTED, err=ENDED + index(1, "copied") * 2)],
      "other words on the index"),
     ("wrong data of a file known to be damaged", "v1.40-plain", [dict(WRONG, err=ENDED, list="not read: /modes/readonly: x\n")],
      "export: exit 6: modes/readonly: known to be damaged, but there"),
@@ -620,7 +626,7 @@ class Test(unittest.TestCase):
                          "names/to-subvolume/empty": check.hashlib.sha256(b"").hexdigest()})
             return {"entries": left, "says": lines(UNREAD, "not read"), "says_list": index(len(UNSURE)), "says_cat": index(1),
                     "export": [dict(e, perm=0o700) if e["path"] == UNSURE_FOLDERS[0] else e for e in left],
-                    "says_export": lines(UNSURE, "not checked") + folders + last(skipped=2) + index(6, True),
+                    "says_export": lines(UNSURE, "not checked") + folders + last(skipped=2) + index(6, "copied"),
                     "saved": lines(UNREAD, "not read") + lines(UNSURE, "not checked") + folders
                              + last(skipped=2, left_out=good(left) - len(UNSURE)) + index(6),
                     "cats": dict({p: [6, sha] for p, sha in cats.items()}, **{"links/b/lost": [5, None]})}
@@ -630,7 +636,7 @@ class Test(unittest.TestCase):
             folders = lines([p for p in NODE if p not in files], "folder not checked")
             return {"says_list": index(len(files), missing=True), "says_cat": index(1, missing=True), "says": "",
                     "details": "Damaged parts of the index: btrees: inodes\n",
-                    "says_export": folders + lines(files, "not checked") + index(len(files), True, True),
+                    "says_export": folders + lines(files, "not checked") + index(len(files), "copied", True),
                     "saved": folders + lines(files, "not checked") + last(left_out=good(entries) - len(files))
                              + index(len(files), missing=True),
                     "cats": {p: [6, by[p]["sha256"]] for p in files}}

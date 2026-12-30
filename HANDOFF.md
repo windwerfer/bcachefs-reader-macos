@@ -14,8 +14,13 @@ Current state only, at most 60 lines. History is in the [devlog](docs/agents/dev
 - Test bundles made before d1ec531 hold old answers and fail in two rows until they are made again; a new one: `/var/tmp/macbcachefs/words/work/bundle`.
 
 ## Exact next step
-Finish the copying as decided on 2026-12-30: files that exist at the target are skipped and counted at the end; lookalike characters for names that the Mac cannot hold; no limit
-on how much is copied (`--max-output` goes); special files as a number on the screen with their names in the list. A fresh worker, a review, `test/copying`, `main`.
+Bring branch `copying` (`/var/tmp/macbcachefs/words/wt`, on GitHub as `test/copying`, 4a236c0) to `main`. It has all that was decided on 2026-12-30 about copying: files that are
+there are skipped and compared by size and date, other names for what the target cannot hold, no limit, special files as a number. The first review's findings are
+fixed; a second review of `a7e7ab0..4a236c0` and GitHub's run of 4a236c0 are under way (2026-12-30). Then:
+1. Fix what they find. Also: a renamed bundle is to be called `X 2.app`, as in Finder, not `X.app 2`.
+2. GitHub's checks on `test/copying` again. It had no Apple Silicon Mac free twice that day ("not acquired by Runner"): a job that never started has not passed; then
+   ask `realMac`. Then `main`, and look at all four Macs there.
+3. New samples for the kit, as its check needs the files `names` and `names-case`; test bundles need their answers recorded again.
 
 ## After that, in the owner's order
 1. The system's log (bcachefs's messages unchanged, ours marked), and which disk of a set to plug in.

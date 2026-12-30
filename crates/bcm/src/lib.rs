@@ -96,7 +96,7 @@ fn dispatch(c: Command, out: &mut dyn Write, err: &mut dyn Write) -> Result<()> 
         Command::ShowSuper { source } => {
             let img = Image::open_super(&source)?;
             write_out(out, img.super_text()?.as_bytes())?;
-            Report::new(err).end(Ok(()), img.superblock_damage(), img.notes())
+            Report::new(err).end(Ok(()), None, img.notes())
         }
         Command::List {
             source,

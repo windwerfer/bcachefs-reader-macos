@@ -20,7 +20,7 @@ use bcachefs_kernel::data::{
     read::{self, Rbio},
 };
 use bcachefs_kernel::errcode::{BchError, Found};
-use bcachefs_kernel::format::{Bpos, Btree, CsumType, DegradedAction, ErrorAction};
+use bcachefs_kernel::format::{Bpos, Btree, DegradedAction, ErrorAction};
 use bcachefs_kernel::fs::{Fs, FsFlag, OpenFs};
 use bcachefs_kernel::opts::OptsGiven;
 use bcachefs_kernel::os::bio::{BioBox, BioSubmit, Buffer, io_buf};
@@ -206,11 +206,6 @@ impl Image {
         self.watch.damage(&self.fs, unread)
     }
 
-    /// What the superblocks show alone, which is all that open_super() reads.
-    pub fn superblock_damage(&self) -> Option<Damage> {
-        self.watch.superblock_damage(devices_given(&self.fs))
-    }
-
     /// What to say of the image though nothing of it is known to be lost.
     pub fn notes(&self) -> Notes {
         let (given, devices) = devices_given(&self.fs);
@@ -218,7 +213,6 @@ impl Image {
             // the missing disks may have the last changes
             cut_off: self.watch.cut_off() && given == devices,
             marked: self.watch.marked(&self.fs),
-            unchecked_superblock: self.watch.unchecked_superblock(),
             missing: not_all_given(given, devices),
         }
     }
@@ -505,19 +499,17 @@ impl Image {
         })
     }
 
-    /// What the extents of @inum show against what its inode @bi says, and whether
-    /// any has no checksum; those of shared data it points to are added to @keys.
+    /// What the extents of @inum show against what its inode @bi says; those of shared data it points to are added to @keys.
     fn extents(
         &self,
         inum: SubvolInum,
         bi: &InodeUnpacked,
         keys: &mut Vec<(Btree, RangeInclusive<Bpos>)>,
-    ) -> (Option<Doubt>, bool) {
+    ) -> Option<Doubt> {
         let fs = self.fs();
         let file_end = bi.bi_size.checked_next_multiple_of(self.block());
         let file_end = file_end.unwrap_or(u64::MAX) >> 9;
         let mut extents = Extents::of_a_file_to(file_end);
-        let (mut unchecked, own) = (false, keys.len());
         let trans = bcachefs_kernel::btree_trans!(fs);
         let (start, flags) = (pos(inum.inum, 0), BtreeIterFlags::TRIM);
         let mut iter = BtreeIter::new(&trans, Btree::extents, start, flags);
@@ -543,28 +535,17 @@ impl Image {
                         encoded: k.arm::<Ptrs>().is_some_and(encoded),
                     });
                 }
-                unchecked |= k.k.start_offset() < file_end && no_checksum(fs, k);
                 Ok(())
             },
         );
         drop(iter);
-        for (btree, shared) in &keys[own..] {
-            let (start, end) = (*shared.start(), *shared.end());
-            let mut iter = BtreeIter::new(&trans, *btree, start, BtreeIterFlags::empty());
-            // what cannot be read here is no node to trust: evidence() finds it
-            let _ = iter.for_each_max(&trans, end, |_, _, k| {
-                unchecked |= no_checksum(fs, k);
-                Ok(())
-            });
-        }
-        let doubt = read.ok().and_then(|()| {
+        read.ok().and_then(|()| {
             extents.doubt(&Said {
                 sectors: bi.bi_sectors,
                 sectors_dirty: bi.flag(InodeFlags::i_sectors_dirty),
                 size_dirty: bi.flag(InodeFlags::i_size_dirty),
             })
-        });
-        (doubt, unchecked)
+        })
     }
 }
 
@@ -586,16 +567,6 @@ fn newest_inode(
 fn folds(map: &UnicodeMap, name: &[u8]) -> bool {
     let mut folded = [0; DIRENT_NAME_MAX as usize + 1];
     map.casefold(OsStr::from_bytes(name), &mut folded).is_ok()
-}
-
-/// Whether @k is data without a checksum. Space without data is not, nor is data
-/// inside the index: the node's checksum covers it.
-fn no_checksum(fs: &Fs, k: BkeySC<'_>) -> bool {
-    let none = |k: BkeySC<'_, Ptrs>| {
-        k.ptrs_decoded(fs)
-            .any(|d| d.p.crc.csum_type == CsumType::none)
-    };
-    !k.extent_is_reservation(fs) && k.arm::<Ptrs>().is_some_and(none)
 }
 
 impl Tree for Image {
@@ -717,14 +688,13 @@ impl Tree for Image {
             Btree::extents,
             spos(inum.inum, 0, 0)..=spos(inum.inum, u64::MAX, u32::MAX),
         )];
-        let (doubt, unchecked) = self.extents(inum, bi, &mut keys);
+        let doubt = self.extents(inum, bi, &mut keys);
         let index = self.inode_evidence(inum).index.or_else(|| {
             let bad = |k: &&(Btree, _)| origin::damaged(self.fs(), k.0, &k.1);
             keys.iter().find(bad).map(|k| k.0.to_string())
         });
         let extents = Evidence {
             index,
-            unchecked,
             ..Evidence::of_the_extents(doubt, self.damaged())
         };
         extents.and(self.cut_off(inum))

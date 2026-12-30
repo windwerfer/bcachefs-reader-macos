@@ -7,6 +7,8 @@ Engineering choices agents made on their own, dated, newest first, one or two li
 - 2026-12-30: "The newest changes on this disk are damaged and were left out.", exit 6, needs two torn flushes, or a whole one that was not read. A bucket of the
   journal that cannot be read says nothing alone; the search goes on behind it, up to four of them, as a newer flush there proves the older state.
   With a disk missing neither is said, as the others may have the changes. These two entries replace what 2026-12-25 and 2026-12-26 say of notes and times.
+- 2026-12-30: A failed read of a disk counts only by what it cost: a file that is not read, a node that is lost, or a newer flush behind an unread bucket of
+  the journal. Copies of a superblock are not compared any more ([G37](../gaps.md)).
 - 2026-12-30: "This disk is marked as having lost data earlier.", exit 0, stands for the marks alone: they are no evidence against what is read now, and what is
   lost now is found without them. All commands say it, `show-super` too.
 - 2026-12-30: The mount gives a file whose entry contradicts it, but still no folder (a stand-in, exit 6): the entry can lead to a folder above,
@@ -126,9 +128,6 @@ Engineering choices agents made on their own, dated, newest first, one or two li
 - 2026-12-25: `bcm list` names each entry whose inode nobody can verify, by what `export` asks too: the nodes that lead to the
   inode, and damage that is tied to no file. It prints the line all the same. That is one more look at those nodes for each entry,
   on a sound image too: a cheaper test first could miss a node whose damage is seen only when it is read.
-- 2026-12-25: `bcm` compares the copies of a superblock only if that has no checksum: with one, `fs/` refuses a damaged copy
-  itself. Copies that differ make every file of an export one that nobody can check, exit code 6: the fields hold what all times and sizes are counted
-  in. Each copy is read through `fs/`'s own option `sb`, so no upstream file changes ([G37](../gaps.md)).
 - 2026-12-25: `hostile.py` is a program of its own beside `check.py`, whose reader and bundle it uses, and an option of `check.sh`:
   it judges by other rules, and needs nothing built or recorded that is not there. A copy is compared with the image and its
   changed bits after every run of `bcm`, not hashed: that is quicker, and says the same.
@@ -195,8 +194,6 @@ Engineering choices agents made on their own, dated, newest first, one or two li
   that ends it is accepted and left out: a lost extent reads as zeroes throughout, so none hides behind that one.
 - 2026-12-24: A folder with something against its entry is exported without its mode and time, as the user's alone: its
   inode may be another folder's. A special file with a wrong entry is an error, not only one of a kind left out.
-- 2026-12-24: A read of a disk that failed since the open is damage (exit 6), also if another copy was good. What the
-  superblock on the disk counted before is history.
 - 2026-12-25: For the test images Ubuntu's libblkid is replaced by a pinned one built from source, as `androidbcachefs`
   does. `format --force` would skip the version check too, but it is an option for wiping, and the generator does not pass it.
 - 2026-12-25: The image check hashes every image after every single run of `bcm`, so a write is pinned to its command.

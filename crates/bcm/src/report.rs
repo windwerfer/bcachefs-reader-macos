@@ -14,12 +14,6 @@ use std::io::Write;
 /// writes a line or more for each.
 const MAX_NAMED: u64 = 100;
 
-/// The bits of a superblock without a checksum may be wrong, and only copies of it that
-/// differ show that.
-const UNCHECKED_SUPERBLOCK: &str = "note: the superblock has no checksum, so nothing vouches \
-                                    for what it says: a damaged field cannot be told from a \
-                                    right one.";
-
 /// What is said of a disk whose last changes were cut off.
 const CUT_OFF: &str =
     "This disk was not removed safely. The last changes were cut off and are lost.";
@@ -33,7 +27,6 @@ pub struct Notes {
     /// The last changes were cut off when the disk was used last.
     pub cut_off: bool,
     pub marked: bool,
-    pub unchecked_superblock: bool,
     /// Not all disks were given: the words for that.
     pub missing: Option<String>,
 }
@@ -390,9 +383,6 @@ impl<'a> Report<'a> {
         if damaged {
             return;
         }
-        if notes.unchecked_superblock {
-            self.say(UNCHECKED_SUPERBLOCK);
-        }
         if let Some(missing) = notes.missing {
             self.say(missing);
         }
@@ -559,23 +549,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_superblock_without_a_checksum_is_a_note() {
-        let notes = Notes {
-            unchecked_superblock: true,
-            ..Notes::default()
-        };
-        let mut err = Vec::new();
-        assert_eq!(Report::new(&mut err).end(Ok(()), None, notes), Ok(()));
-        let said = String::from_utf8(err).unwrap();
-        assert!(said.starts_with("bcm: note: the superblock has no checksum, so nothing vouches "));
-        assert_eq!(said.lines().count(), 1, "{said}");
-    }
-
     const GOOD: Good = Good {
         copied: 3,
         links: 0,
-        unchecked: 0,
         noted: 0,
         left_out: 0,
         absent: 0,

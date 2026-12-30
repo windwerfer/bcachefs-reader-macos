@@ -281,7 +281,6 @@ impl<'a> Export<'a> {
             Kind::Dir => self.directory(e),
             Kind::File => self.file(e, report).map(|found| {
                 self.files.copied += 1;
-                self.files.unchecked += u64::from(found.unchecked);
                 self.note(e, found, report);
             }),
             Kind::Symlink => self.link(e, report),
@@ -1551,35 +1550,6 @@ mod tests {
             let named = |l: &&String| l.starts_with(&start);
             assert_eq!(list(&to).iter().filter(named).count(), 1, "{path}: {said}");
         }
-    }
-
-    #[test]
-    fn a_copied_file_without_checksums_is_counted_whatever_its_size() {
-        let large = data(3 * PIECE);
-        let img = TestTree::new()
-            .file("a", b"1")
-            .unchecked("a")
-            .file("b", &large)
-            .unchecked("b")
-            .file("c", b"3");
-        let to = Scratch::new("unchecked-one-read");
-        let (_, said) = exported_by(&Making(no_part), &img, &to);
-        assert!(said.contains("\n  2 files have no checksums, "), "{said}");
-        let to = Scratch::new("unchecked");
-        let (code, said) = exported(&img, &to);
-        assert_eq!(
-            (code, &*said),
-            (
-                0,
-                "bcm: Export finished. 3 files copied.\n  \
-                 2 files have no checksums, so damage in them cannot be noticed.\n"
-            )
-        );
-        assert!(to.read("b") == large);
-        // what is not copied is not one of them
-        let img = img.file_cut("e", b"5", 0).unchecked("e");
-        let (_, said) = exported(&img, &Scratch::new("unchecked-bad"));
-        assert!(said.contains("\n  2 files have no checksums, "), "{said}");
     }
 
     #[test]

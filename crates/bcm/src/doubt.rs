@@ -112,9 +112,6 @@ pub struct Evidence {
     pub index: Option<String>,
     /// Or what in the index contradicts it.
     pub conflict: Option<&'static str>,
-    /// It has data without a checksum: whether that is right nobody can tell
-    /// either, but its owner wanted it so.
-    pub unchecked: bool,
     /// What does not fit together, though that can be so with all data there.
     pub noted: Option<String>,
 }
@@ -158,7 +155,6 @@ impl Evidence {
             damage,
             index: self.index.or(other.index),
             conflict: self.conflict.or(other.conflict),
-            unchecked: self.unchecked || other.unchecked,
             noted: self.noted.or(other.noted),
         }
     }

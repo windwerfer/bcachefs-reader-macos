@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
-//! `show-super` on an image whose superblock has no checksum, as `format` made
-//! them before the first mount in old versions.
+//! An image whose superblock has no checksum, as `format` made them before the first mount in
+//! old versions: as `bcachefs` on Linux, bcm says nothing of that, nor of copies that differ.
 
 mod common;
 
@@ -66,16 +66,11 @@ const FIRST: usize = 264;
 const SIZE: usize = 64 << 20;
 const COPIES: [usize; 3] = [8, 0x808, 0x1f800];
 
-/// An image of superblocks alone, the last with the bits @changed at @place.
+/// An image of its first so many copies alone, the last with the bits @changed at @place.
 struct Made(Image);
 
 impl Made {
-    fn new(name: &str, place: usize, changed: u8) -> Result<Self> {
-        Self::with(name, 3, place, changed)
-    }
-
-    /// One with only the first @copies.
-    fn with(name: &str, copies: u8, place: usize, changed: u8) -> Result<Self> {
+    fn new(name: &str, copies: u8, place: usize, changed: u8) -> Result<Self> {
         use std::os::unix::fs::FileExt;
         let mut sb = [0; LENGTH];
         for (at, word) in SUPERBLOCK {
@@ -94,81 +89,43 @@ impl Made {
         }
         Ok(made)
     }
+}
 
-    /// The exit code of `show-super`, its output and its messages.
-    fn shown(&self) -> Result<(Option<i32>, String, String)> {
-        self.0.asked(&["show-super"], None)
+#[test]
+fn nothing_is_said_of_a_superblock_without_a_checksum() {
+    for (name, copies, place, changed) in [
+        ("whole", 3, 0, 0),
+        ("label", 3, LABEL, 1 << 6),
+        // it looks like a newer one whose other copies were not written any more
+        ("seq", 3, SEQ, 1 << 2),
+        // the first copy is found where it always is, not where this one says
+        ("moved", 2, FIRST, 1 << 3),
+    ] {
+        let made = Made::new(name, copies, place, changed).unwrap();
+        let (code, out, said) = made.0.asked(&["show-super"], None).unwrap();
+        assert_eq!(code, Some(0), "{name}: {said}");
+        assert!(out.contains("Internal UUID:"), "{name}: {out}");
+        assert!(!said.contains("bcm: "), "{name}: {said}");
     }
 }
 
-const NOTE: &str = "bcm: note: the superblock has no checksum";
-
+/// `fs/` makes such a filesystem in memory, with an empty lost+found.
 #[test]
-fn a_superblock_without_a_checksum_is_shown_with_a_note() {
-    let (code, out, said) = Made::new("whole", 0, 0).unwrap().shown().unwrap();
+fn copies_that_differ_put_nothing_in_doubt() {
+    let made = Made::new("differ", 3, LABEL, 1 << 6).unwrap();
+    let (code, out, said) = made.0.asked(&["list", "-R"], None).unwrap();
     assert_eq!(code, Some(0), "{said}");
-    assert!(out.contains("Internal UUID:"), "{out}");
-    assert!(said.contains(NOTE), "{said}");
-}
+    assert!(out.ends_with(" lost+found\n"), "{out}");
+    assert!(!said.contains("bcm: "), "{said}");
 
-#[test]
-fn a_changed_bit_in_one_copy_is_damage() {
-    let made = Made::new("label", LABEL, 1 << 6).unwrap();
-    let (code, out, said) = made.shown().unwrap();
-    assert_eq!(code, Some(6), "{said}");
-    assert!(out.contains("Internal UUID:"), "{out}");
+    let to = made.0.0.with_extension("export");
+    let (code, _, said) = made.0.asked(&["export"], Some(&to)).unwrap();
+    let there = to.join("lost+found").is_dir();
+    let _ = std::fs::remove_dir_all(&to);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(there);
     assert!(
-        said.contains("bcm: Part of the disk's index is damaged"),
+        said.contains("bcm: Export finished. 0 files copied."),
         "{said}"
     );
-}
-
-/// `fs/` makes such a filesystem in memory, with an empty lost+found: with copies that
-/// differ nothing in it can be verified.
-#[test]
-fn copies_that_differ_put_all_in_doubt() {
-    const SAID: &str = "Part of the disk's index is damaged.";
-    for (name, changed) in [("sound", 0), ("doubted", 1 << 6)] {
-        let made = Made::new(name, LABEL, changed).unwrap();
-        let want = Some(if changed == 0 { 0 } else { 6 });
-        let doubted = changed != 0;
-
-        let (code, out, said) = made.0.asked(&["list", "-R"], None).unwrap();
-        assert_eq!(code, want, "{said}");
-        assert!(out.ends_with(" lost+found\n"), "{out}");
-        assert_eq!(said.contains(SAID), doubted, "{said}");
-
-        let to = made.0.0.with_extension("export");
-        let (code, _, said) = made.0.asked(&["export"], Some(&to)).unwrap();
-        let there = to.join("lost+found").is_dir();
-        let _ = std::fs::remove_dir_all(&to);
-        assert_eq!(code, want, "{said}");
-        assert!(there);
-        assert_eq!(said.contains(SAID), doubted, "{said}");
-    }
-}
-
-/// The first copy is found where it always is, not where the changed one says.
-#[test]
-fn a_changed_place_of_the_first_copy_is_damage() {
-    let two = Made::with("two", 2, FIRST, 0).unwrap();
-    let (code, _, said) = two.shown().unwrap();
-    assert_eq!(code, Some(0), "{said}");
-
-    let moved = Made::with("moved", 2, FIRST, 1 << 3).unwrap();
-    let (code, _, said) = moved.shown().unwrap();
-    assert_eq!(code, Some(6), "{said}");
-    assert!(
-        said.contains("bcm: Part of the disk's index is damaged"),
-        "{said}"
-    );
-}
-
-/// It looks like a newer superblock whose other copies were not written any more.
-#[test]
-fn a_changed_sequence_number_gets_only_the_note() {
-    let made = Made::new("seq", SEQ, 1 << 2).unwrap();
-    let (code, _, said) = made.shown().unwrap();
-    assert_eq!(code, Some(0), "{said}");
-    assert!(said.contains(NOTE), "{said}");
 }

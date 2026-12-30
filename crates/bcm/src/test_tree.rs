@@ -47,7 +47,6 @@ struct Node {
     /// The part of the index that is damaged, if one is.
     unverified: Option<&'static str>,
     cut_off: bool,
-    unchecked: bool,
     /// Where its extents are cannot be read here.
     blind: Range<usize>,
     entries: Vec<(Vec<u8>, u64)>,
@@ -186,13 +185,6 @@ impl TestTree {
     pub fn doubtful(mut self, path: &str, missing: u64) -> Self {
         let file = self.find(path);
         self.nodes.get_mut(&file).unwrap().doubt = Some(missing);
-        self
-    }
-
-    /// The data of @path has no checksum.
-    pub fn unchecked(mut self, path: &str) -> Self {
-        let file = self.find(path);
-        self.nodes.get_mut(&file).unwrap().unchecked = true;
         self
     }
 
@@ -511,7 +503,6 @@ impl Tree for TestTree {
         });
         Evidence {
             index: node.unverified.map(Into::into),
-            unchecked: node.unchecked,
             ..Evidence::of_the_extents(doubt, self.damaged)
         }
         .and(self.cut_off(file.0))

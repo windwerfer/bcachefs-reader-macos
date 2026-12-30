@@ -10,8 +10,8 @@ What broke, or will if nobody knows. Short entries: what, why, what to do. Newes
   places, so a folder with 1100 snapshots is sometimes read all the same: one good run proves nothing, test with 3300.
 - **A damaged journal opens without an error, and files are missing.** If the newest flush has a wrong checksum, `fs/` goes
   back to the one before it, and skips what the btree nodes got after that. A disk pulled out while in use leaves the same, and
-  that is no damage: a note, exit code 0. `crates/bcm/src/journal.rs` counts the flushes that were left out; two, or a
-  whole one, or a bucket that cannot be read, is damage, exit code 6. An entry with `no_flush` and no `last_seq` never was a
+  that is no damage: one line, exit code 0. `crates/bcm/src/journal.rs` counts the flushes that were left out; two, or a
+  whole one, is damage, exit code 6. An entry with `no_flush` and no `last_seq` never was a
   flush, but on an encrypted disk that field is encrypted, so there it is never 0. A newer entry that is whole proves nothing
   about the flush before it: writes land in any order. A missing number is most often an entry that was never flushed, so it
   gives the note alone.

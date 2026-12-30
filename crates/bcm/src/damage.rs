@@ -6,14 +6,13 @@
 //! wrong.
 
 use crate::journal::{Journal, Older};
-use bcachefs_kernel::format::{Btree, CsumType, JsetEntryType, Sb, SbFieldExt};
+use bcachefs_kernel::format::{Btree, JsetEntryType, SbFieldExt};
 use bcachefs_kernel::fs::{Fs, FsFlag};
 use bcachefs_kernel::init::dev::SbHandle;
 use bcachefs_kernel::journal::read::entry_type;
 use bcachefs_kernel::opts::OptsGiven;
 use bcachefs_kernel::os::rcu;
 use bcachefs_kernel::sb::io::read_super_silent;
-use bcachefs_kernel::sb::members::sb_member;
 use bcachefs_kernel::sb::members_format::MemberErrorType;
 use std::cell::Cell;
 use std::ffi::CString;
@@ -100,55 +99,8 @@ fn newest<'a>(devs: &'a [CString], opts: &OptsGiven) -> Vec<Newest<'a>> {
         .collect()
 }
 
-/// What the superblocks without a checksum are worth. Of those with one, `fs/` refuses
-/// a damaged copy itself.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-struct Superblocks {
-    /// There is one.
-    unchecked: bool,
-    /// Two copies of one, equally new, do not say the same.
-    differ: bool,
-}
-
-impl Superblocks {
-    /// Of the @newest of each device, whose other copies are read with @opts.
-    fn new(newest: &[Newest<'_>], opts: &OptsGiven) -> Self {
-        let mut found = Superblocks::default();
-        for (dev, newest) in newest {
-            if newest.sb().csum_type() == CsumType::none {
-                found.unchecked = true;
-                found.differ |= copies_differ(dev, opts, newest);
-            }
-        }
-        found
-    }
-}
-
-/// Whether a copy of @newest, the superblock taken of @dev, has the same sequence
-/// number and other contents: each write raises the number and writes all copies. One
-/// that cannot be read is passed over, as the open does. The first copy has a fixed
-/// place, whatever the layout in @newest says.
-fn copies_differ(dev: &CString, opts: &OptsGiven, newest: &SbHandle) -> bool {
-    let layout = &newest.sb().layout;
-    let copies = layout.sb_offset.iter().take(layout.nr_superblocks.into());
-    let first = u64::from(Sb::SECTOR);
-    let others = copies.map(|at| at.get()).filter(|&at| at != first);
-    std::iter::once(first).chain(others).any(|at| {
-        let mut opts = *opts;
-        opts.set_sb(at);
-        read_super_silent(dev, &mut opts).is_ok_and(|mut copy| {
-            let same_age = copy.sb().seq.get() == newest.sb().seq.get();
-            // these two are each copy's own
-            copy.sb_mut().offset = newest.sb().offset;
-            copy.sb_mut().csum = newest.sb().csum;
-            same_age && copy.sb_bytes() != newest.sb_bytes()
-        })
-    })
-}
-
 /// Follows what one open filesystem loses.
 pub struct Watch {
-    superblocks: Superblocks,
     /// The btrees that lost data before this open, a bit each.
     marked: u64,
     /// Opening the filesystem repaired something no btree's loss explains.
@@ -162,21 +114,6 @@ pub struct Watch {
     checksums: Cell<i64>,
     /// A file was read that has data, but there is no btree of extents.
     extents_gone: Cell<bool>,
-    /// The failed reads of each device before this open.
-    failed_before: Vec<Failed>,
-}
-
-/// A device's index, and how many reads of it failed since it was formatted.
-type Failed = (u32, u64);
-
-/// How many reads failed since @before, of the devices that are @now there.
-fn failed_since(before: &[Failed], now: &[Failed]) -> u64 {
-    now.iter()
-        .filter_map(|&(dev, count)| {
-            let &(_, old) = before.iter().find(|b| b.0 == dev)?;
-            Some(count.wrapping_sub(old))
-        })
-        .fold(0, u64::saturating_add)
 }
 
 impl Watch {
@@ -189,7 +126,6 @@ impl Watch {
         let newest = newest(devs, opts);
         let on_disk: Vec<_> = newest.iter().map(|(_, h)| h.sb()).collect();
         let watch = Watch {
-            superblocks: Superblocks::new(&newest, opts),
             marked: marked(&newest),
             repaired: fs.flags.get(FsFlag::errors_fixed) && !explained,
             journal: Journal::of(fs, &on_disk),
@@ -197,7 +133,6 @@ impl Watch {
             unverified: Cell::new(0),
             checksums: Cell::new(checksum_errors(fs)),
             extents_gone: Cell::new(false),
-            failed_before: failed_before(fs, &newest),
         };
         watch.look(fs);
         watch
@@ -246,23 +181,6 @@ impl Watch {
         self.marked & bit(btree) != 0
     }
 
-    /// Whether a superblock has no checksum: what it says may be wrong.
-    pub fn unchecked_superblock(&self) -> bool {
-        self.superblocks.unchecked
-    }
-
-    /// What is wrong with the superblocks alone, for a filesystem that was not started,
-    /// of which so many of so many @devices were @given.
-    pub fn superblock_damage(&self, (given, devices): (usize, usize)) -> Option<Damage> {
-        self.superblocks.differ.then(|| Damage {
-            cause: cause(given, devices, false),
-            found: Found {
-                superblock: true,
-                ..Found::default()
-            },
-        })
-    }
-
     fn look(&self, fs: &Fs) {
         let rcu = rcu::read_lock();
         for (_, b) in fs.btree.cache.nodes.items_from(0, &rcu) {
@@ -281,8 +199,8 @@ impl Watch {
     }
 
     /// Whether something is lost that cannot be tied to single files, so that
-    /// none can be trusted: a btree that all depend on or without its root, what
-    /// the journal replayed, or the superblock. Data marked as lost before this open is not
+    /// none can be trusted: a btree that all depend on or without its root, or what
+    /// the journal replayed. Data marked as lost before this open is not
     /// that: every node in use may be good. Nor is an older state: it is whole.
     pub fn untied(&self, fs: &Fs) -> bool {
         let of_all = |b: Btree| {
@@ -292,7 +210,6 @@ impl Watch {
             root || extents || node || fs.btree.cache.roots.error(b.0).is_some()
         };
         self.repaired
-            || self.superblocks.differ
             || self.journal.unverified != 0
             || fs.flags.get(FsFlag::topology_error)
             || (0..BTREES)
@@ -316,11 +233,9 @@ impl Watch {
             })
             .collect();
         let found = Found {
-            superblock: self.superblocks.differ,
             repaired: self.repaired,
             journal: self.journal.unverified,
             older: self.journal.older,
-            failed_reads: failed_since(&self.failed_before, &failed_reads(fs)),
             other: [FsFlag::error, FsFlag::topology_error, FsFlag::emergency_ro]
                 .into_iter()
                 .any(|f| fs.flags.get(f)),
@@ -341,31 +256,6 @@ impl Watch {
 fn matters_to(fs: &Fs, btree: Btree) -> bool {
     let clean = fs.flags.get(FsFlag::clean_recovery);
     matters(btree, fs.nr_devices(), clean)
-}
-
-/// The failed reads of each device of @fs, with those before this open.
-fn failed_reads(fs: &Fs) -> Vec<Failed> {
-    fs.members()
-        .map(|ca| {
-            let count = ca.errors[MemberErrorType::read].load(Relaxed);
-            (ca.dev_idx.into(), count as u64)
-        })
-        .collect()
-}
-
-/// The failed reads of each device of @fs that the newest superblock of @newest
-/// counts: the open itself reads, and counts on in memory only. If none can be
-/// read again, those until now.
-fn failed_before(fs: &Fs, newest: &[Newest<'_>]) -> Vec<Failed> {
-    let newest = newest.iter().max_by_key(|(_, h)| h.sb().seq.get());
-    let on_disk = |dev| {
-        let member = sb_member(newest?.1.sb(), dev)?;
-        Some(member.errors[MemberErrorType::read].get())
-    };
-    failed_reads(fs)
-        .into_iter()
-        .map(|(dev, now)| (dev, on_disk(dev).unwrap_or(now)))
-        .collect()
 }
 
 /// How many devices of @fs were given, and how many it has.
@@ -423,16 +313,12 @@ fn gone(made_up: u64, keys: u64, nodes: u64) -> u64 {
 /// What was found, for the line that names it.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Found {
-    /// The copies of a superblock without a checksum do not say the same.
-    superblock: bool,
     /// The open repaired something no btree's loss explains.
     repaired: bool,
     /// Journal entries replayed with a wrong checksum.
     journal: usize,
     /// The state that is read is not the newest.
     older: Option<Older>,
-    /// Reads of a device that failed, though another copy may have been good.
-    failed_reads: u64,
     /// `fs/` met an inconsistency.
     other: bool,
     /// The btrees that lost data.
@@ -444,21 +330,13 @@ struct Found {
 impl Found {
     /// Anything but an older state.
     fn any(&self) -> bool {
-        self.superblock
-            || self.repaired
-            || self.journal != 0
-            || self.failed_reads != 0
-            || self.other
-            || !self.btrees.is_empty()
+        self.repaired || self.journal != 0 || self.other || !self.btrees.is_empty()
     }
 }
 
 impl fmt::Display for Found {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut parts = Vec::new();
-        if self.superblock {
-            parts.push("the superblock: its copies differ".to_owned());
-        }
         if self.repaired {
             parts.push("the journal or a btree root".to_owned());
         }
@@ -467,9 +345,6 @@ impl fmt::Display for Found {
         }
         if let Some(older) = self.older {
             parts.push(older.to_string());
-        }
-        if self.failed_reads != 0 {
-            parts.push(format!("failed reads of a disk: {}", self.failed_reads));
         }
         if self.other && parts.is_empty() && self.btrees.is_empty() {
             parts.push("an inconsistency".to_owned());
@@ -690,41 +565,9 @@ mod tests {
     }
 
     #[test]
-    fn copies_of_a_superblock_that_differ_are_damage() {
-        let mut w = watch();
-        assert_eq!(w.superblock_damage((1, 1)), None);
-        w.superblocks.unchecked = true;
-        assert!(w.unchecked_superblock());
-        assert_eq!(w.superblock_damage((1, 1)), None);
-        w.superblocks.differ = true;
-        let damage = w.superblock_damage((1, 1)).unwrap();
-        assert_eq!(damage.state(), State::Damaged);
-        assert_eq!(
-            damage.details().unwrap(),
-            "the superblock: its copies differ"
-        );
-    }
-
-    #[test]
     fn cut_off_changes_matter_unless_it_was_shut_down_cleanly() {
         assert!(matters(Btree::logged_ops, 1, false));
         assert!(!matters(Btree::logged_ops, 1, true));
-    }
-
-    #[test]
-    fn only_reads_that_failed_since_the_open_count() {
-        let before = [(0, 7), (1, 0), (2, u64::MAX)];
-        assert_eq!(failed_since(&before, &before), 0, "history");
-        assert_eq!(failed_since(&before, &[(0, 7), (1, 2)]), 2);
-        assert_eq!(failed_since(&before, &[(2, 0), (0, 8)]), 2);
-        assert_eq!(failed_since(&before, &[(3, 9)]), 0, "not known before");
-        assert_eq!(failed_since(&[], &[]), 0);
-        let found = Found {
-            failed_reads: 2,
-            ..Found::default()
-        };
-        assert!(found.any());
-        assert_eq!(found.to_string(), "failed reads of a disk: 2");
     }
 
     #[test]
@@ -736,7 +579,6 @@ mod tests {
 
     fn watch() -> Watch {
         Watch {
-            superblocks: Superblocks::default(),
             marked: 0,
             repaired: false,
             journal: Journal::default(),
@@ -744,7 +586,6 @@ mod tests {
             unverified: Cell::new(0),
             checksums: Cell::new(3),
             extents_gone: Cell::new(false),
-            failed_before: Vec::new(),
         }
     }
 

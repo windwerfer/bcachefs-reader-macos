@@ -9,8 +9,6 @@ use crate::damage::{State, give_all};
 pub struct Good {
     pub copied: u64,
     pub links: u64,
-    /// Those of them with data that has no checksum.
-    pub unchecked: u64,
     /// Those of them that were named in a note.
     pub noted: u64,
     pub left_out: u64,
@@ -106,14 +104,6 @@ impl Ending {
             text += &format!(
                 "\n  {}",
                 count(self.good.links, "link copied", "links copied")
-            );
-        }
-        if self.good.unchecked != 0 {
-            text += "\n  ";
-            text += &count(
-                self.good.unchecked,
-                "file has no checksum, so damage in it cannot be noticed.",
-                "files have no checksums, so damage in them cannot be noticed.",
             );
         }
         if self.good.noted != 0 {
@@ -412,32 +402,6 @@ mod tests {
             end.text(State::Healthy, ""),
             "Export finished. 1200 files copied.\n  \
              1 special file (a pipe, socket or device) left out"
-        );
-    }
-
-    #[test]
-    fn files_without_checksums_are_said_and_change_nothing_else() {
-        let mut end = Ending {
-            good: Good {
-                copied: 7,
-                links: 0,
-                unchecked: 2,
-                ..Good::default()
-            },
-            ..Ending::default()
-        };
-        assert_eq!(
-            end.text(State::Healthy, ""),
-            "Export finished. 7 files copied.\n  \
-             2 files have no checksums, so damage in them cannot be noticed."
-        );
-        (end.good.unchecked, end.damaged) = (1, 1);
-        assert_eq!(
-            end.text(State::Healthy, ""),
-            "Export finished with errors.\n  7 files copied\n  \
-             1 file has no checksum, so damage in it cannot be noticed.\n  \
-             1 damaged file skipped\n\
-             To save what can be read of the skipped file, run it again with --rescue."
         );
     }
 

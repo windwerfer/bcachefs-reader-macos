@@ -169,7 +169,7 @@ fn doubted_above(img: &dyn Tree, path: &[Vec<u8>], report: &mut Report<'_>) -> H
     if !(0..=path.len()).any(bad) {
         return HashSet::new();
     }
-    report.unchecked_folder(&shown(path), true, DOUBTFUL_NAMES);
+    report.unchecked_folder(&shown(path), DOUBTFUL_NAMES);
     HashSet::from([TOP])
 }
 
@@ -605,9 +605,9 @@ impl<'a> Export<'a> {
         let damaged = self.lost().damaged();
         let entry = e.entry.reasons(damaged).join("; ");
         if !above && !entry.is_empty() {
-            report.unchecked_folder(&path, self.img.doubtful_names(e.inum), entry);
+            report.unchecked_folder(&path, entry);
         } else if !above && (self.img.doubtful_names(e.inum) || file()) {
-            report.unchecked_folder(&path, true, DOUBTFUL_NAMES);
+            report.unchecked_folder(&path, DOUBTFUL_NAMES);
         } else {
             // below a doubted directory its own entry has not been said yet
             let mut why = entry;
@@ -615,7 +615,7 @@ impl<'a> Export<'a> {
                 why = evidence.reasons(damaged).join("; ");
             }
             if !why.is_empty() {
-                report.unchecked_folder(&path, false, why);
+                report.unchecked_folder(&path, why);
             }
             if !above {
                 return;
@@ -1409,8 +1409,7 @@ mod tests {
         assert_eq!(
             said,
             "bcm: Export finished with errors.\n  4 files copied\n  (list: bcm-skipped.txt)\n\
-             Part of the disk's index is damaged. 2 files were copied that could not be checked, \
-             and files may be missing.\n"
+             Part of the disk's index is damaged. 2 files were copied that could not be checked.\n"
         );
 
         for (img, at) in [

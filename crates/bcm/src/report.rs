@@ -42,9 +42,8 @@ pub struct Report<'a> {
     parts: u64,
     /// Files and links that are given, though nobody can check them.
     unchecked: u64,
-    /// Directories of which that is so, and whether names in one can be missing.
+    /// Directories of which that is so.
     unchecked_folders: u64,
-    names_missing: bool,
     unwritten: u64,
     /// Entries left out for their names.
     names: u64,
@@ -169,7 +168,6 @@ impl<'a> Report<'a> {
             parts: 0,
             unchecked: 0,
             unchecked_folders: 0,
-            names_missing: false,
             unwritten: 0,
             names: 0,
             too_large: 0,
@@ -198,7 +196,7 @@ impl<'a> Report<'a> {
         }
         match damage {
             Some(damage) => {
-                for line in damage.lines(None, false) {
+                for line in damage.lines(None) {
                     self.say(line);
                 }
             }
@@ -225,10 +223,9 @@ impl<'a> Report<'a> {
         self.list("not checked", path, why);
     }
 
-    /// The same of the directory @path, of which @names may be missing.
-    pub fn unchecked_folder(&mut self, path: &str, names: bool, why: impl Display) {
+    /// The same of the directory @path.
+    pub fn unchecked_folder(&mut self, path: &str, why: impl Display) {
         self.unchecked_folders += 1;
-        self.names_missing |= names;
         self.list("folder not checked", path, why);
     }
 
@@ -424,11 +421,10 @@ impl<'a> Report<'a> {
             (None, n) => format!("{n} files could not be checked"),
         });
         let files = files.as_deref();
-        let names = self.names_missing;
         let damage = match damage {
-            Some(damage) => damage.lines(files, names),
+            Some(damage) => damage.lines(files),
             None if self.unchecked + self.unchecked_folders != 0 => {
-                vec![index_damaged(files, names)]
+                vec![index_damaged(files, false)]
             }
             None => Vec::new(),
         };
@@ -509,10 +505,7 @@ mod tests {
         let (r, said) = end(Ok(()), true, false);
         let e = r.unwrap_err();
         assert_eq!(e.class, Class::Read);
-        assert_eq!(
-            e.msg,
-            "Part of the disk's index is damaged, and files may be missing."
-        );
+        assert_eq!(e.msg, "Part of the disk's index is damaged.");
         assert!(said.is_empty(), "run() says the error");
 
         let missing = || Error::new(Class::NotFound, "/a: no such file or directory");
@@ -543,20 +536,15 @@ mod tests {
 
     #[test]
     fn files_that_nobody_can_check_are_an_error_said_once() {
-        for (names, export, want) in [
-            (false, true, "1 file was copied that could not be checked."),
-            (
-                true,
-                true,
-                "1 file was copied that could not be checked, and files may be missing.",
-            ),
-            (false, false, "1 file could not be checked."),
+        for (export, want) in [
+            (true, "1 file was copied that could not be checked."),
+            (false, "1 file could not be checked."),
         ] {
             let mut err = Vec::new();
             let mut report = Report::new(&mut err);
             report.keep();
             report.unchecked("/f", "inodes");
-            report.unchecked_folder("/d", names, "inodes");
+            report.unchecked_folder("/d", "inodes");
             if export {
                 let details = Some("btrees: inodes".into());
                 report.ended(GOOD, false, None, details, |text| {
@@ -835,7 +823,7 @@ mod tests {
                 format!(
                     "Export finished, but {OLDER}: newer files or changes can be missing.\n  \
                      0 files copied\n{}",
-                    damage().unwrap().lines(None, false)[0]
+                    damage().unwrap().lines(None)[0]
                 )
             );
             assert!(err.is_empty());

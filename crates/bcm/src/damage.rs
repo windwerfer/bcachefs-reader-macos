@@ -79,19 +79,9 @@ fn matters(btree: Btree, devices: u32, clean: bool) -> bool {
     }
 }
 
-/// Whether losing keys of @btree can hide a name, or make a path lead elsewhere:
-/// all but what only the data of files is found by. One this version doesn't know
-/// can.
-fn leads_to_names(btree: Btree) -> bool {
-    !matches!(
-        btree,
-        Btree::extents
-            | Btree::reflink
-            | Btree::stripes
-            | Btree::alloc
-            | Btree::bucket_gens
-            | Btree::logged_ops
-    )
+/// Whether losing keys of @btree can hide a file that nobody can name then.
+fn hides_files(btree: Btree) -> bool {
+    matches!(btree, Btree::dirents | Btree::inodes)
 }
 
 /// @btree's bit in a set of them; one past the last bit has the last, which
@@ -320,7 +310,7 @@ impl Watch {
                 .into_iter()
                 .any(|f| fs.flags.get(f)),
             btrees: lost.iter().map(|b| b.to_string()).collect(),
-            names: lost.iter().any(|&b| leads_to_names(b)),
+            files: lost.iter().any(|&b| hides_files(b)),
         };
         if !found.any() {
             return nothing_lost(given, devices, unread);
@@ -443,8 +433,8 @@ struct Found {
     other: bool,
     /// The btrees that lost data.
     btrees: Vec<String>,
-    /// A name can be lost by that of the btrees.
-    names: bool,
+    /// A file can be lost by that of the btrees.
+    files: bool,
 }
 
 impl Found {
@@ -456,11 +446,6 @@ impl Found {
             || self.failed_reads != 0
             || self.other
             || !self.btrees.is_empty()
-    }
-
-    /// Whether it can be that names are lost. An older state is whole.
-    fn hides_names(&self) -> bool {
-        self.names || self.superblock || self.repaired || self.journal != 0 || self.other
     }
 }
 
@@ -623,9 +608,9 @@ impl Damage {
             cause: Cause::Damaged { marked: false },
             found: Found {
                 btrees: btrees.iter().map(|&b| b.to_owned()).collect(),
-                names: (0..BTREES)
+                files: (0..BTREES)
                     .map(Btree)
-                    .any(|b| leads_to_names(b) && btrees.contains(&b.to_string().as_str())),
+                    .any(|b| hides_files(b) && btrees.contains(&b.to_string().as_str())),
                 ..Found::default()
             },
         }
@@ -651,9 +636,8 @@ pub fn index_damaged(files: Option<&str>, missing: bool) -> String {
 }
 
 impl Damage {
-    /// It in words, a line each, with what became of the @files that nobody can check; and
-    /// whether the index of @names is known to be damaged besides.
-    pub fn lines(&self, files: Option<&str>, names: bool) -> Vec<String> {
+    /// It in words, a line each, with what became of the @files that nobody can check.
+    pub fn lines(&self, files: Option<&str>) -> Vec<String> {
         let mut lines = Vec::new();
         if self.older() {
             lines.push(format!(
@@ -670,8 +654,8 @@ impl Damage {
                 missing_device(given, devices)
             ));
             lines.push(give_all());
-        } else if files.is_some() || names || matches!(self.cause, Cause::Damaged { .. }) {
-            lines.push(index_damaged(files, names || self.found.hides_names()));
+        } else if files.is_some() || matches!(self.cause, Cause::Damaged { .. }) {
+            lines.push(index_damaged(files, self.found.files));
         }
         lines
     }
@@ -710,33 +694,9 @@ mod tests {
     }
 
     #[test]
-    fn only_what_finds_the_data_of_files_hides_no_name() {
-        for b in [
-            Btree::inodes,
-            Btree::dirents,
-            Btree::subvolumes,
-            Btree::snapshots,
-            Btree(63),
-        ] {
-            assert!(leads_to_names(b), "{b}");
-        }
-        for b in [Btree::extents, Btree::reflink, Btree::logged_ops] {
-            assert!(!leads_to_names(b), "{b}");
-        }
-        let found = |repaired, journal, other| Found {
-            repaired,
-            journal,
-            other,
-            ..Found::default()
-        };
-        assert!(!found(false, 0, false).hides_names());
-        for found in [
-            found(true, 0, false),
-            found(false, 1, false),
-            found(false, 0, true),
-        ] {
-            assert!(found.hides_names(), "{found}");
-        }
+    fn only_the_names_and_the_inodes_hide_files() {
+        let hide = (0..BTREES).map(Btree).filter(|&b| hides_files(b));
+        assert!(hide.eq([Btree::inodes, Btree::dirents]));
     }
 
     #[test]
@@ -837,7 +797,7 @@ mod tests {
     fn something_unread_without_all_devices_is_a_missing_device() {
         assert_eq!(nothing_lost(2, 2, true), None);
         assert_eq!(nothing_lost(1, 2, false), None);
-        let said = nothing_lost(1, 2, true).unwrap().lines(None, false);
+        let said = nothing_lost(1, 2, true).unwrap().lines(None);
         let sep = if cfg!(windows) { ';' } else { ':' };
         assert_eq!(
             said,
@@ -883,7 +843,7 @@ mod tests {
     fn an_older_state_is_said_alone_and_before_any_other_damage() {
         let alone = Damage::of_an_older_state();
         assert_eq!(alone.state(), State::Damaged);
-        let said = alone.lines(None, false);
+        let said = alone.lines(None);
         assert_eq!(said.len(), 1, "{said:?}");
         assert!(said[0].starts_with("this is an older state of the image: "));
         let details = alone.details().unwrap();
@@ -903,7 +863,7 @@ mod tests {
                 cause,
                 ..Damage::of_an_older_state()
             };
-            let said = damage.lines(None, false);
+            let said = damage.lines(None);
             assert!(said[0].starts_with(OLDER), "{said:?}");
             assert!(said[1].starts_with(words), "{said:?}");
         }
@@ -938,28 +898,29 @@ mod tests {
     #[test]
     fn a_damaged_index_is_one_sentence_with_the_files_that_depend_on_it() {
         const FILES: Option<&str> = Some("312 files were copied that could not be checked");
-        let said = |btree, files, names| Damage::of_btrees(&[btree]).lines(files, names);
-        for (btree, names, end) in [
-            ("extents", false, "."),
-            ("extents", true, ", and files may be missing."),
-            ("dirents", false, ", and files may be missing."),
-            ("inodes", false, ", and files may be missing."),
+        let said = |btree, files| Damage::of_btrees(&[btree]).lines(files);
+        for (btree, end) in [
+            ("extents", "."),
+            ("subvolumes", "."),
+            ("snapshots", "."),
+            ("dirents", ", and files may be missing."),
+            ("inodes", ", and files may be missing."),
         ] {
             let index = "Part of the disk's index is damaged";
-            assert_eq!(said(btree, None, names), [format!("{index}{end}")]);
+            assert_eq!(said(btree, None), [format!("{index}{end}")]);
             let files = format!("{index}. {}{end}", FILES.unwrap());
-            assert_eq!(said(btree, FILES, names), [files]);
+            assert_eq!(said(btree, FILES), [files]);
         }
         let marked = |cause| Damage {
             cause,
             ..Damage::of_btrees(&["extents"])
         };
-        assert_eq!(marked(Cause::Marked).lines(None, false), [MARKED]);
-        assert_eq!(marked(Cause::Marked).lines(FILES, false).len(), 2);
+        assert_eq!(marked(Cause::Marked).lines(None), [MARKED]);
+        assert_eq!(marked(Cause::Marked).lines(FILES).len(), 2);
         let both = marked(Cause::Damaged { marked: true });
-        assert_eq!(both.lines(None, false).len(), 2);
+        assert_eq!(both.lines(None).len(), 2);
         // whether the index is damaged shows only once all disks are there
-        let missing = marked(Cause::DeviceMissing(1, 2)).lines(FILES, true);
+        let missing = marked(Cause::DeviceMissing(1, 2)).lines(FILES);
         assert!(!missing.concat().contains("index"), "{missing:?}");
     }
 }

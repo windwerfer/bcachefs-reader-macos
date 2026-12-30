@@ -229,8 +229,7 @@ fn list(
         return Ok(());
     }
     if way.entries.verdict().is_some() || img.doubtful_names(inum) {
-        let names = img.doubtful_names(inum);
-        report.unchecked_folder(&below(path, b""), names, way.entries.why());
+        report.unchecked_folder(&below(path, b""), way.entries.why());
     }
     walk(img, path, (inum, bi), recursive, report, &mut |e| {
         let line = entry(img, e.path.clone(), e.inum, &e.inode)?.line();

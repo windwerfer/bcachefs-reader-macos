@@ -789,8 +789,7 @@ impl<'a, 'e> Server<'a, 'e> {
         };
         if self.img.doubtful_names(dir.0) && add(&mut self.unchecked, dir.0, self.max_known) {
             let why = "the index of its names is damaged";
-            self.report
-                .unchecked_folder(&called(dir.0, None), true, why);
+            self.report.unchecked_folder(&called(dir.0, None), why);
         }
         let names: Vec<_> = entries.into_iter().map(|e| e.name).collect();
         let mut hash = DefaultHasher::new();
@@ -1528,7 +1527,7 @@ mod tests {
             assert_eq!((entries.len(), end), (3, true));
         });
         assert_eq!(code, 6, "{said}");
-        let index = "bcm: Part of the disk's index is damaged, and files may be missing.\n";
+        let index = "bcm: Part of the disk's index is damaged.\n";
         assert!(said.ends_with(index), "{said}");
     }
 

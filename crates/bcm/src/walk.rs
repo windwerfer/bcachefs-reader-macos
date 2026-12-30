@@ -425,7 +425,7 @@ pub fn walk(
             });
             if unsure.verdict().is_some() {
                 match folder {
-                    true => report.unchecked_folder(&shown, false, unsure.why()),
+                    true => report.unchecked_folder(&shown, unsure.why()),
                     false => report.unchecked(&shown, unsure.why()),
                 }
             }

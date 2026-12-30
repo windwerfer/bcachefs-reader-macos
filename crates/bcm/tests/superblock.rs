@@ -127,7 +127,7 @@ fn a_changed_bit_in_one_copy_is_damage() {
 /// differ nothing in it can be verified.
 #[test]
 fn copies_that_differ_put_all_in_doubt() {
-    const SAID: &str = "Part of the disk's index is damaged, and files may be missing.";
+    const SAID: &str = "Part of the disk's index is damaged.";
     for (name, changed) in [("sound", 0), ("doubted", 1 << 6)] {
         let made = Made::new(name, LABEL, changed).unwrap();
         let want = Some(if changed == 0 { 0 } else { 6 });

@@ -17,9 +17,10 @@ Current state only, at most 60 lines. History is in the [devlog](docs/agents/dev
 
 - **The owner's test on their own Mac passed** on 2026-12-29, Finder by hand included ([works](docs/works.md)); found: G75 (in Finder it looks like a server named `<`) to G78.
   That Mac's Claude session, `realMac`, runs tests for us; files go to it through the exchange server, folder `files/macosbcachefs` (`../bcachefs-shared/file-exchange.md`).
-- **Branch `finder-name`** (a9efcc9, not pushed, worktree `/var/tmp/macbcachefs/finder/wt`), for G75: `<SOCKET>:/NAME` by default, and `--finder-name` over TCP ("bcachefs" in the sidebar).
-  Never compiled when it was committed; the log of its first tests is `/var/tmp/macbcachefs/finder/work/t1.log`. A secret in the file handle protects nothing over TCP: `nfsstat -m -v` shows
-  the root handle to every account. Next: compile, `test-reader.sh`, `lint.sh`, the attacks of a second account on GitHub's Macs (push as `mount/...`), a review, then `main`.
+- **Branch `finder-name`** (db8e580, worktree `/var/tmp/macbcachefs/finder/wt`), for G75: `<SOCKET>:/NAME` by default, and `--finder-name` over TCP ("bcachefs" in the sidebar).
+  Compiled; `test-reader.sh`, `lint.sh`, `docs-check.sh` pass on Linux. Pushed as `mount/finder-name` on 2026-12-30: run 52649672281 tries it on two of GitHub's Macs, with a second
+  account that attacks. Next: read that run, a review, rebase, then `main`. `--finder-name` is not called safe before the run passed on both.
+- **The list beyond Linux** is made, by reading only: `/var/tmp/macbcachefs/tmp/beyond-linux.md`. The owner has it, no answer yet; nothing of it is built before that.
 - The snapshot fix (G72) is on `main` alone, taken from `second-look`; what else is in that branch had no review, and there G74 reaches `list -R` and `export` too.
 
 ## Exact next step
@@ -47,4 +48,5 @@ Current state only, at most 60 lines. History is in the [devlog](docs/agents/dev
    the user stops it, which must always work (the owner, 2026-12-28). Then `patches/0004` and `0015` to `0022` can go with the next move of the pin; `0023` stays until upstream has a cure.
 
 ## Open questions to the owner
-None. (macFUSE on GitHub's throwaway Macs was allowed on 2026-12-29, [decisions](docs/agents/decisions.md).)
+The list beyond Linux (above): the same as for Windows, the small changes towards Linux, and four cases: a wrong amount of data in a file, a cut-off change in the middle of a file,
+a folder entry and a file that contradict each other, a missing disk of a set.

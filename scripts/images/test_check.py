@@ -293,6 +293,19 @@ EXPORT_LIES = [
      {"tree": [["unlink unseen", "many/d05/f00.txt"]]},
      "export: missing many/d05/f00.txt"),
 ]
+# A second export into the folder of the first
+AGAIN_LIES = [
+    ("another exit code", "v1.40-plain", {"code": 3}, "export: again: exit 3, not 0"),
+    ("damage is not said again", "cut-off", {"code": 0}, "export: again: exit 0, not 6"),
+    ("a file is overwritten", "v1.40-plain", {"tree": [["append", "d0/d1/d2/d3/f0.txt", "x"]]},
+     "export: again: changed d0/d1/d2/d3/f0.txt"),
+    ("a folder gets another mode", "v1.40-plain", {"tree": [["chmod", "modes", 0o700]]}, "export: again: changed modes"),
+    ("something is copied", "v1.40-plain", {"more": "  1 file copied\n"}, "export: files copied: 1 in the last words, not 0"),
+    ("what is there is not counted", "v1.40-plain", {"unsaid": "there already"},
+     "export: files there already: 0 in the last words"),
+    ("its own files are called different", "v1.40-plain", {"more": "1 of them has a different size or date.\n"},
+     "export: again: its own files are called different"),
+]
 RESCUE_LIES = [
     ("a healthy image: exit code", "trust", {"code": 6}, "rescue: exit 6 instead of 0"),
     ("a healthy image: a file is saved", "trust", {"tree": [["write", "x.incomplete", "x"]]},
@@ -687,6 +700,12 @@ class Test(unittest.TestCase):
                 self.assert_fails(failure, self.check_quickly("--row", row, "--export"))
                 self.assertEqual(self.check_quickly("--row", row)[0], 0, "export ran without --export")
 
+    def test_each_wrong_second_export_is_found(self):
+        for what, row, lie, failure in AGAIN_LIES:
+            with self.subTest(what):
+                self.lie(dict(lie, command="export again"))
+                self.assert_fails(failure, self.check_quickly("--row", row, "--export"))
+
     def test_each_wrong_rescue_is_found(self):
         for what, row, lie, failure in RESCUE_LIES:
             with self.subTest(what):
@@ -834,13 +853,14 @@ class Test(unittest.TestCase):
 
     def test_a_killed_writer_leaves_an_older_state(self):
         """check.py takes that for right in the row `unclean`, if the exit code says it too."""
-        every = [dict(OLDER_WORDS, command=c, args=r"\A(?!.*/no such)") for c in ("list", "subvolumes", "cat", "export")]
+        every = [dict(OLDER_WORDS, command=c, args=r"\A(?!.*/no such)") for c in (
+            "list", "subvolumes", "cat", "export", "export again")]
         self.lie(*every)
         code, out = self.check_quickly("--row", "unclean", "--export")
         self.assertEqual(code, 0, out)
         self.assertIn("unclean: bcm reads an older state, and says so: ", out)
         self.assertEqual(self.check_quickly("--row", "v1.40-plain", "--export")[0], 1)
-        for lie in every:
+        for lie in every[:-1]:  # the second export only has to end as the first
             self.lie(dict(lie, code=0))
             self.assert_fails("unclean: %s: " % lie["command"], self.check_quickly("--row", "unclean", "--export"))
 
@@ -998,7 +1018,8 @@ class Test(unittest.TestCase):
         row = ("--row", "names", "--export")
         volume = [key[2] for key in check.read_expected(os.path.join(HERE, "expected.tsv"), "macos") if key[0] == "*"]
         self.assertEqual(len(volume), 4)
-        self.lie(left_out)
+        again = {"command": "export again", "code": 7}
+        self.lie(left_out, again)
         self.assert_fails("missing n/Readme", self.check_quickly(*row))
         with mock.patch.object(check, "SYSTEM", "macos"):
             with mock.patch.object(check, "volume", return_value=volume):
@@ -1010,7 +1031,7 @@ class Test(unittest.TestCase):
                 self.assert_fails("names: export: did not occur", self.check_quickly(*row))
                 self.lie(dict(left_out, err="  20 files copied\n"))
                 self.assert_fails("missing without a word: n/Readme", self.check_quickly(*row))
-            self.lie(left_out)
+            self.lie(left_out, again)
             for line in volume:  # each guess about the volume, when it is wrong
                 other = line.partition(": ")[0] + ": something else"
                 with mock.patch.object(check, "volume", return_value=[other if v == line else v for v in volume]):

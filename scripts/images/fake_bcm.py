@@ -51,6 +51,14 @@ def export(entries, out):
     return said
 
 
+def export_again(out):
+    """What an export says into the folder @out of the one before."""
+    names = [os.path.join(at, name) for at, dirs, files in os.walk(os.fsencode(out)) for name in dirs + files]
+    there = sum(os.path.islink(p) or os.path.isfile(p) for p in names if b"/bcm-skipped" not in p)
+    said = "  %d %s there already and %s left\n" % (there, *(("file was", "was") if there == 1 else ("files were", "were")))
+    return FINISHED + said * bool(there)
+
+
 def write_list(out, text, details):
     """The list of what is not there or not checked: all @text names, without `bcm: `, after the @details of the index."""
     lines = [details] * bool(details) + [
@@ -105,6 +113,8 @@ def answer(command, args, secret):
         text = says + row["says_export"] + export(row["export"] or row["entries"], args[0])
         write_list(args[0], text, row["details"])
         return code, b"", in_short(text)
+    if command == "export again":
+        return code, b"", in_short(says + row["says_export"]) + export_again(args[0])
     if command == "rescue":
         export(row["rescue"], args[0])
         write_list(args[0], row["saved"], row["details"])
@@ -175,6 +185,8 @@ def main():
     command, args = sys.argv[1], [a for a in sys.argv[2:] if a not in ("-R", "--rescue")]
     if "--rescue" in sys.argv:
         command = "rescue"
+    if command == "export" and os.path.isdir(args[-1]):
+        command = "export again"
     first, last = args[0] if args else "", args[-1] if args else ""
     code, out, err = answer(command, list(args), sys.stdin.buffer.read())
     for lie in load("lies.json"):

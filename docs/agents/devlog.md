@@ -124,3 +124,5 @@ One short entry per finished piece of work, append-only, oldest first.
   a different size or date. Unit tests on Linux; not yet run on a Mac.
 - 2026-12-30, goal 3: no output limit any more, `--max-output` and `--no-limit` are gone. An absurd size costs `export` what the file's data cost; a target that
   has no room for it leaves out that file alone. Unit tests on Linux; the images with claimed sizes and the hostile runs are still to be run.
+- 2026-12-30, goal 3: `check.py` exports each row a second time into the same folder and compares: nothing changed, all counted as there already. Tried with
+  the stand-in only; bundles made before need their answers recorded again, as each row now takes one run more.

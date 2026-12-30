@@ -70,8 +70,10 @@ COUNTS = {
     "damaged files skipped": rb"(\d+) damaged files? skipped",
     "damaged files saved": rb"(\d+) damaged files? saved as NAME\.incomplete",
     "folders not read to the end": rb"(\d+) folders? that could not be read to (?:its|their) end",
+    "files there already": rb"(\d+) files? (?:was|were) there already",
     "good files left out": rb"(\d+) good files? left out",
 }
+AMISS = re.compile(rb"different size or date|something of another kind")  # said of what was there already
 DELETED = re.compile(rb"^(\d+ (?:\S+,)?deleted \d+ \d+) .*$", re.M)  # its path is only a remark
 SPECIAL_COUNT = re.compile(rb"\b(\d+) special files? ")
 
@@ -820,6 +822,7 @@ class Row:
         self.code("export", a, READ if self.damaged or self.older(a) else OK)
         try:
             got, lists = exported(out)
+            self.again(a, out, got, lists)
         finally:
             shutil.rmtree(out, ignore_errors=True)
         if "unclean" in self.flags:  # the entries as listed, the data as on Linux
@@ -861,6 +864,22 @@ class Row:
         self.index("export", a.err, unchecked(lists), copied=True)
         self.details("export", lists)
         self.said("export", a.err + lists)
+
+    def again(self, first, out, got, lists):
+        """That a second export into @out, which holds @got of the @first one, changes nothing, counts all of it as there
+        already and calls none of it different. It ends as the first one did; but if that only copied what nobody can
+        check, there is nothing to say of files that are there."""
+        a = self.ask("export", IMAGE, out)
+        kinds = {what for what, _ in named(lists)}
+        if a.code != first.code and not (a.code == OK and kinds and kinds <= {"not checked", "not supported"}):
+            self.differs("export", "again: exit %d, not %d" % (a.code, first.code), ": " + tail(a.err))
+        after, _ = exported(out)
+        for path in sorted(p for p in set(got) | set(after) if got.get(p) != after.get(p)):
+            self.differs("export", "again: changed " + esc(path))
+        there = sum(e["kind"] in "fl" for e in got.values())
+        self.counted("export", a.err, {"files copied": 0, "links copied": 0, "files there already": there})
+        if AMISS.search(a.err):
+            self.differs("export", "again: its own files are called different")
 
     def details(self, command, lists):
         """That the list, and only that of a row with a damaged node, says which btree is damaged."""

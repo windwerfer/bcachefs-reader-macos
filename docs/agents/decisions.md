@@ -2,6 +2,12 @@
 
 The owner's decisions, dated, newest first. An entry is never edited; a new one supersedes it.
 
+## 2026-12-30: a copy into a folder that holds files already
+- Files that are there are skipped by default, and that alone is a success (exit code 0), as with `cp -n` and `rsync --ignore-existing`. The end says how
+  many, their names are in the list.
+- The size and the date of a skipped file are compared with those on the disk, without reading or replacing it. If some differ, the end adds it: "12 files were
+  there already and were left as they are. 2 of them have a different size or date."
+
 ## 2026-12-30: "files may be missing" also for damaged snapshots
 - "..., and files may be missing." is also said if the index of the snapshots or of the subvolumes is damaged: one bit there can hide nearly all
   folders. Before, only for a folder's list and the list of files (2026-12-29). For all three readers.

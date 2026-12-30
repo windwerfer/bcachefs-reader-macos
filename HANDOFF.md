@@ -19,8 +19,9 @@ Current state only, at most 60 lines. History is in the [devlog](docs/agents/dev
   That Mac's Claude session, `realMac`, runs tests for us; files go to it through the exchange server, folder `files/macosbcachefs` (`../bcachefs-shared/file-exchange.md`).
 - **Branch `finder-name`** (db8e580, worktree `/var/tmp/macbcachefs/finder/wt`), for G75: `<SOCKET>:/NAME` by default, and `--finder-name` over TCP ("bcachefs" in the sidebar).
   Compiled; `test-reader.sh`, `lint.sh`, `docs-check.sh` pass on Linux. Pushed as `mount/finder-name` on 2026-12-30: run 52649672281 tries it on two of GitHub's Macs, with a second
-  account that attacks. Next: read that run, a review, rebase, then `main`. `--finder-name` is not called safe before the run passed on both.
-- **The list beyond Linux** is made, by reading only: `/var/tmp/macbcachefs/tmp/beyond-linux.md`. The owner has it, no answer yet; nothing of it is built before that.
+  account that attacks. All three jobs ended with success; its output is not read yet. Next: read it, a review, rebase, then `main`. `--finder-name` is not called safe before the run passed on both.
+- **The list beyond Linux** is made, by reading only: `/var/tmp/macbcachefs/tmp/beyond-linux.md`. The owner answered on 2026-12-30 ([decisions](docs/agents/decisions.md)); to be built, and it goes before the rules planned in step 0 below.
+  Tell `winbcachefs` and `androidbcachefs` in `../bcachefs-shared/questions.md`: the wrong amount of data, and the missing disk.
 - The snapshot fix (G72) is on `main` alone, taken from `second-look`; what else is in that branch had no review, and there G74 reaches `list -R` and `export` too.
 
 ## Exact next step
@@ -48,5 +49,5 @@ Current state only, at most 60 lines. History is in the [devlog](docs/agents/dev
    the user stops it, which must always work (the owner, 2026-12-28). Then `patches/0004` and `0015` to `0022` can go with the next move of the pin; `0023` stays until upstream has a cure.
 
 ## Open questions to the owner
-The list beyond Linux (above): the same as for Windows, the small changes towards Linux, and four cases: a wrong amount of data in a file, a cut-off change in the middle of a file,
-a folder entry and a file that contradict each other, a missing disk of a set.
+- A file with a piece cut out of or put into its middle when the power went: there is no older state of it to give, so we leave it out. Confirm.
+- Drop "Rescue your files first ..." on all systems?

@@ -2,6 +2,24 @@
 
 The owner's decisions, dated, newest first. An entry is never edited; a new one supersedes it.
 
+## 2026-12-30: what the reader says and does beyond Linux, item by item
+The owner went through the list made from the code. In general: no message that a user could not find explained at bcachefs; ours only for what is
+special to the Mac.
+- Not removed safely: said only if something was really lost. Newest changes damaged: one sentence, only when we know it.
+- Marked as having lost data earlier: a note, no error.
+- Nothing about missing checksums; no error if a second good copy was read; no limit on how much is copied.
+- Damaged index: "Rescue your files first ..." is doubted by the owner, as people trust the tools on Linux more. The manager proposed to drop it,
+  on Windows too; not confirmed yet. The sentence of 2026-12-29 on files that could not be checked stays.
+- Names that the Mac cannot hold: lookalike characters, or a number.
+- Special files: the closest that is possible (the manager's proposal: recreate pipes; sockets and devices as a number on the screen, their names in the list).
+- A file that exists at the target is left alone, the copy goes on, and the end says what was skipped.
+- The mounted drive opens files that could not be checked, as Linux does.
+- A log for experts: bcachefs's messages unchanged, ours marked as ours; the system's log, or whatever other file system tools use.
+- A file whose recorded amount of data does not fit: as on Linux, copied. First tried on Linux; a report to upstream is the owner's wish, and the owner sends it.
+  For macOS this goes against what `winbcachefs` decided on 2026-12-26; to be settled for all three.
+- A folder entry and its file contradict each other: the file is copied and counts as "could not be checked".
+- A disk of a set is missing: if files need it, the user is asked to plug it in; if every file has a copy on what is there (a mirror), the disk opens.
+
 ## 2026-12-29: how a mount looks in Finder, and as light as possible
 - We change the Mac as little as we can. A limit that comes from that is accepted, if it only concerns the looks.
 - One entry in Finder's sidebar for each drive, so that each can be ejected by itself: "bcachefs", then "bcachefs 2". In it one folder for each

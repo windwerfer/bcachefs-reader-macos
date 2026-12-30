@@ -16,7 +16,9 @@ Current state only, at most 60 lines. History is in the [devlog](docs/agents/dev
 ## Exact next step
 Bring branch `copying` (`/var/tmp/macbcachefs/words/wt`, on GitHub as `test/copying`, 4a236c0) to `main`. It has all that was decided on 2026-12-30 about copying: files that are
 there are skipped and compared by size and date, other names for what the target cannot hold, no limit, special files as a number. The first review's findings are
-fixed; a second review of `a7e7ab0..4a236c0` and GitHub's run of 4a236c0 are under way (2026-12-30). Then:
+fixed. A second review of `a7e7ab0..4a236c0` was stopped after a few minutes, without a report: begin it anew (checkout `/var/tmp/macbcachefs/copying-review`,
+trial images and `cargo.sh` in `copying-review-work` beside it). Weigh most: `extents.rs` (data passed off as zeroes) and names (a file lost or taken for another).
+GitHub's run of 4a236c0 is 52768795506: read its result first (`/var/tmp/macbcachefs/tmp/wait-runs.sh RUN`, `job-info.sh JOB`). Then:
 1. Fix what they find. Also: a renamed bundle is to be called `X 2.app`, as in Finder, not `X.app 2`.
 2. GitHub's checks on `test/copying` again. It had no Apple Silicon Mac free twice that day ("not acquired by Runner"): a job that never started has not passed; then
    ask `realMac`. Then `main`, and look at all four Macs there.

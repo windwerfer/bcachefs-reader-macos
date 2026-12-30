@@ -546,15 +546,22 @@ impl<'a> Export<'a> {
         if self.plan.get(first).above != e.above {
             return false;
         }
+        let first = self.place_of(first);
+        let first = first.rsplit(|&b| b == b'/').next().unwrap_or_default();
+        if first == spot.name {
+            return true;
+        }
         // an export gives each file one name, but what was there before can have several,
         // and some file systems tell no empty file from another
         let empty = there.kind == Some(Kind::File) && there.size == 0;
-        if !(there.linked || empty) || self.spelled(e.above, spot, |s| s.of(there).len() < 2) {
-            return true;
-        }
-        let first = self.place_of(first);
-        let first = first.rsplit(|&b| b == b'/').next().unwrap_or_default();
-        folded(first) == folded(&spot.name)
+        self.spelled(e.above, spot, |spelled| {
+            if spelled.has(first) && spelled.has(&spot.name) {
+                return false;
+            }
+            !(there.linked || empty)
+                || spelled.of(there).len() == 1
+                || folded(first) == folded(&spot.name)
+        })
     }
 
     /// Whether @there, found at @spot for @e, has a name there that another entry has in the
@@ -2695,11 +2702,17 @@ mod tests {
     #[test]
     fn files_that_are_one_file_in_the_target_are_not_one_name() {
         let to = holding("linked", &[("a", b"1")]);
-        std::fs::hard_link(to.0.join("a"), to.0.join("b")).unwrap();
-        let img = TestTree::new().file("a", b"1").file("b", b"1");
+        let mut img = TestTree::new().file("a", b"1");
+        // a disk that finds a under A too has no A of its own
+        let names = ["b", "A"].into_iter();
+        for name in names.filter(|n| !to.0.join(n).exists()).collect::<Vec<_>>() {
+            std::fs::hard_link(to.0.join("a"), to.0.join(name)).unwrap();
+            img = img.file(name, b"1");
+        }
         let (code, said) = exported(&img, &to);
         assert_eq!(code, 0, "{said}");
-        assert!(said.contains("\n  2 files were there already "), "{said}");
+        let there = format!("\n  {} files were there already ", to.holds().len() - 1);
+        assert!(said.contains(&there), "{said}");
     }
 
     #[test]
@@ -3612,8 +3625,9 @@ mod tests {
         }
     }
 
-    /// A disk on which all empty files have one inode, as FAT gives none to them.
-    struct OneEmpty;
+    /// A disk on which all empty files have one inode, as FAT gives none to them; whether
+    /// its folders say the same of them.
+    struct OneEmpty(bool);
 
     impl OneEmpty {
         const INODE: u64 = 999_999_999;
@@ -3629,8 +3643,12 @@ mod tests {
         }
 
         fn names(&self, at: BorrowedFd<'_>) -> io::Result<Vec<(Vec<u8>, u64)>> {
-            let names = System.names(at)?.into_iter();
+            let names = System.names(at)?;
+            if !self.0 {
+                return Ok(names);
+            }
             Ok(names
+                .into_iter()
                 .map(|(name, _)| {
                     let inode = self.look(at, &name).unwrap().id.1;
                     (name, inode)
@@ -3647,12 +3665,14 @@ mod tests {
             .dir("d")
             .file("d/a", b"")
             .file("d/b", b"");
-        let to = Scratch::new("empty");
-        for there in ["", "4 files were", "4 files were"] {
-            let (code, said) = exported_by(&OneEmpty, &img, &to);
-            assert_eq!(code, 0, "{said}");
-            assert!(said.contains(there), "{said}");
-            assert_eq!(without_lists(&to), ["a", "b", "d/", "d/a", "d/b"]);
+        for listed_so in [true, false] {
+            let to = Scratch::new("empty");
+            for there in ["", "4 files were", "4 files were"] {
+                let (code, said) = exported_by(&OneEmpty(listed_so), &img, &to);
+                assert_eq!(code, 0, "{said}");
+                assert!(said.contains(there), "{said}");
+                assert_eq!(without_lists(&to), ["a", "b", "d/", "d/a", "d/b"]);
+            }
         }
         let img = TestTree::new().file("A", b"").file("a", b"");
         let to = Scratch::new("empty-one-name");

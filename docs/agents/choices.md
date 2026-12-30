@@ -20,7 +20,8 @@ Engineering choices agents made on their own, dated, newest first, one or two li
   and not one hour, give or take those 2 seconds (FAT keeps local time, which some systems read an hour off after summer time). Of an image's date before
   1980-01-02 or after 2038-01-19 nothing is said, as not every target can hold it, and nothing of a file whose size and date may be damaged.
 - 2026-12-30: What an export finds in the target under the name of an entry is that entry's from then on, so README and Readme are "the same name" in a second
-  export too, and not both "there already". A file with several names in the target is told from that by its number of names.
+  export too, and not both "there already". They are two files if the folder there spells both, whatever inode numbers it gives (FAT on a Mac gives
+  all empty files one).
 - 2026-12-30: Something of another kind under the name of an entry (a link for a folder, a folder for a file) gets a line of its own at the end, as the entry
   is not there in any form; exit 0. With `--rescue` alone a damaged file below it is "not written", exit 3: a rescue leaves out no damaged file in silence.
 - 2026-12-30: A list is also written if files were there already and nothing else is to be said. A `.DS_Store` that is there is one of them, exit 0

@@ -12,7 +12,8 @@ tested. Look at the run of `main` too, as it does more. Long runs (many damaged 
 nothing, a newer push to the same branch stops the older run, the Macs start only after the quick checks passed, and only `main` uses all four Macs, everything else two.
 
 Push a new `test/` branch before the same commits go to a `cloud/` branch: a new branch whose commits are all on GitHub
-already counts as one that changes no file, and nothing starts (seen 2026-12-24).
+already counts as one that changes no file, and nothing starts (seen 2026-12-24, and on 2026-12-30 with a `mount/`
+branch in the same push).
 
 - the quick checks (`scripts/check-all.sh`);
 - the engine on Linux with upstream's tests (`scripts/build-linux.sh`); the same job makes the

@@ -363,6 +363,8 @@ HOSTILE_LIES = [
      [dict(GONE, code=6, err=ENDED + index(missing=True), list=PARTS % "extents")], "whether files may be missing does not fit"),
     ("the list names inodes, and not that files may be missing", "v1.40-plain",
      [{"command": "export", "code": 6, "err": ENDED + index(), "list": PARTS % "inodes"}], "whether files may be missing does not"),
+    ("the list names snapshots, and not that files may be missing", "v1.40-plain",
+     [{"command": "export", "code": 6, "err": ENDED + index(), "list": PARTS % "snapshots"}], "whether files may be missing does not"),
     ("wrong data, exit 6 but not named", "v1.40-plain", [dict(WRONG, err=ENDED + index())],
      "export: exit 6: modes/readonly: perm, size, mtime, sha256: not a word of it"),
     ("wrong data, not checked, exit 0", "v1.40-plain", [dict(DOUBTED, code=0)],

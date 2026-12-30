@@ -2,6 +2,10 @@
 
 The owner's decisions, dated, newest first. An entry is never edited; a new one supersedes it.
 
+## 2026-12-30: "files may be missing" also for damaged snapshots
+- "..., and files may be missing." is also said if the index of the snapshots or of the subvolumes is damaged: one bit there can hide nearly all
+  folders. Before, only for a folder's list and the list of files (2026-12-29). For all three readers.
+
 ## 2026-12-30: tests on GitHub, and what a status report holds
 - Finished work goes to a branch `test/TOPIC` on GitHub first, and to `main` only after it passed there; long tests too, in jobs below 6 hours. This
   computer runs the short checks. The cloud computer only after asking the owner. This replaces "sparingly" and the cloud part of 2026-12-24.

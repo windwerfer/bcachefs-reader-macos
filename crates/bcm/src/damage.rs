@@ -77,9 +77,13 @@ fn matters(btree: Btree, devices: u32, clean: bool) -> bool {
     }
 }
 
-/// Whether losing keys of @btree can hide a file that nobody can name then.
+/// Whether losing keys of @btree can hide a file, or all of a snapshot, that nobody can
+/// name then.
 fn hides_files(btree: Btree) -> bool {
-    matches!(btree, Btree::dirents | Btree::inodes)
+    matches!(
+        btree,
+        Btree::dirents | Btree::inodes | Btree::subvolumes | Btree::snapshots
+    )
 }
 
 /// @btree's bit in a set of them; one past the last bit has the last, which
@@ -559,9 +563,14 @@ mod tests {
     }
 
     #[test]
-    fn only_the_names_and_the_inodes_hide_files() {
+    fn what_leads_to_files_can_hide_them() {
         let hide = (0..BTREES).map(Btree).filter(|&b| hides_files(b));
-        assert!(hide.eq([Btree::inodes, Btree::dirents]));
+        assert!(hide.eq([
+            Btree::inodes,
+            Btree::dirents,
+            Btree::subvolumes,
+            Btree::snapshots,
+        ]));
     }
 
     #[test]
@@ -727,8 +736,8 @@ mod tests {
         let said = |btree, files| Damage::of_btrees(&[btree]).lines(files);
         for (btree, end) in [
             ("extents", "."),
-            ("subvolumes", "."),
-            ("snapshots", "."),
+            ("subvolumes", ", and files may be missing."),
+            ("snapshots", ", and files may be missing."),
             ("dirents", ", and files may be missing."),
             ("inodes", ", and files may be missing."),
         ] {

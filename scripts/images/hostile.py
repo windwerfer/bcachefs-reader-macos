@@ -41,7 +41,7 @@ SECTOR = 512
 JSET_MAGIC = 0x245235c1a3625032  # with the first half of the internal UUID: how a journal entry begins (fs/sb/io.rs)
 UUID, HEADER = 40, struct.Struct("<QQIIIIQ")  # its place in the superblock; an entry from byte 16, up to its last_seq
 CRC32C, NO_FLUSH = 1, 1 << 5  # in the flags of an entry: the kind of its checksum, in the lowest 4 bits; it is no flush
-NAMES = re.compile(rb"btrees: .*\b(?:dirents|inodes)\b")  # in the details of an export's list: files may be missing
+NAMES = re.compile(rb"btrees: .*\b(?:dirents|inodes|subvolumes|snapshots)\b")  # in the details of an export's list: files may be missing
 MISSING = b", and files may be missing."  # the end of check.sentence()
 REPLAYED = re.compile(rb"replaying entries \d+-(\d+)")  # fs/journal/read.rs, on stderr
 
@@ -372,7 +372,7 @@ class Attack:
     def index(self, command, a, lists=None):
         """The sentence in which the answer @a says that the index is damaged, b"" if it does not. It comes once, in the right
         words and with exit code READ. After an export with these @lists its number is that of the files which the list names
-        as not checked, and it says that files may be missing if and only if the list says that names or inodes are damaged."""
+        as not checked, and it says that files may be missing if and only if the list says that names, inodes, subvolumes or snapshots are."""
         found = check.SENTENCE.findall(a.err)
         said = found[0] if found else b""
         count = re.search(rb"(\d+) files? ", said)

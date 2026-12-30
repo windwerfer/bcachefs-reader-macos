@@ -441,7 +441,7 @@ mod tests {
         }
         let r = report.end(
             done,
-            damage.then(|| Damage::of_btrees(&["snapshots"])),
+            damage.then(|| Damage::of_btrees(&["extents"])),
             Notes::default(),
         );
         (r, String::from_utf8_lossy(&err).into_owned())

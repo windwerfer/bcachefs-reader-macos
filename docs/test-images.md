@@ -107,7 +107,7 @@ the export did not give and two that it gave. **A failure is:**
   checked, the sentence on the damaged index gives the number of such lines, and the exit code is 6; a file under its real name that is
   called damaged; a file saved by `--rescue` that is not named; that sentence twice, in other words or with another exit code;
 - a file that is missing, unless it or its folder is named as not read, or the sentence says that files may be missing. It may say so only if
-  the list names the btree of the names or of the inodes; an entry of a listing that is not right without that sentence.
+  the list names the btree of the names, inodes, subvolumes or snapshots; an entry of a listing that is not right without that sentence.
 
 **What nobody can decide is counted,** printed as "not decided", and no failure:
 

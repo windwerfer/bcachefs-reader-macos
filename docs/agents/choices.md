@@ -17,8 +17,8 @@ Engineering choices agents made on their own, dated, newest first, one or two li
   lost now is found without them. All commands say it, `show-super` too.
 - 2026-12-30: The mount gives a file whose entry contradicts it, but still no folder (a stand-in, exit 6): the entry can lead to a folder above,
   and a program that goes through the drive would not come to an end. `export` and `list -R` enter each folder once, so they give it.
-- 2026-12-30: "and files may be missing" is said only if the index of the names (dirents) or of the inodes is damaged, a lost root of one included: the
-  owner approved these two. A path that is not found is exit 5 on any image (this replaces 2026-12-25).
+- 2026-12-30: "and files may be missing" is said only if the index of the names (dirents), inodes, subvolumes or snapshots is damaged, a lost root of one
+  included ([decision](decisions.md), 2026-12-30). A path that is not found is exit 5 on any image (this replaces 2026-12-25).
 - 2026-12-30: A special file is still "not read" if its entry contradicts it: it may be a file, and nothing of it is copied. A file that nobody can
   check and for which the target has no room is skipped as damaged: its size may be wrong.
 - 2026-12-29: `bcm mount --finder-name` lets in only connections that the kernel made, not whoever knows a secret: macOS tells every user the root's

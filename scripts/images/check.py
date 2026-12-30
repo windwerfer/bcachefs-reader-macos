@@ -103,8 +103,8 @@ STAND_IN = {"kind": "f", "perm": 0, "size": 1, "mtime": "0.000000000"}
 # Damaged rows of which every difference from the undamaged tree is a line of expected.tsv: the exit code is READ
 PLANNED = ("wrong-entries", "cut-off", "cut-off-clean", "damaged-inodes")
 IN_NODE = "damaged-inodes"  # there also: what has its inode in the damaged node (damaged.tsv) cannot be checked
-# Rows whose index is damaged, or contradicts itself, and whether files may be missing for that: only if dirents or inodes are
-# damaged. In every other row that is read, not a word of it.
+# Rows whose index is damaged, or contradicts itself, and whether files may be missing for that: only if dirents, inodes,
+# subvolumes or snapshots are damaged. In every other row that is read, not a word of it.
 INDEXED = {IN_NODE: True, "wrong-entries": False, "subvol-loop": False}
 # A folder that an export makes without its mode and time, as its inode may be another's
 UNTIMED = {"wrong-entries": b"kinds/folder-as-file"}

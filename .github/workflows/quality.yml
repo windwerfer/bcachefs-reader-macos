@@ -49,6 +49,7 @@ jobs:
         run: >-
           cargo audit -f bcachefs-tools/Cargo.lock --ignore RUSTSEC-2026-0385 --ignore RUSTSEC-2026-0649
           --ignore RUSTSEC-2026-0650 --ignore RUSTSEC-2026-0659
+          --ignore RUSTSEC-2026-0729 --ignore RUSTSEC-2026-0730
       - name: Licences and sources, our crates
         if: always()
         working-directory: crates

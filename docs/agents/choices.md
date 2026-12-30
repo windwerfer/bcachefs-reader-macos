@@ -2,6 +2,9 @@
 
 Engineering choices agents made on their own, dated, newest first, one or two lines with the reason.
 
+- 2026-12-30: `crates/bcm/src/extents.rs` alone decides what a copy steps over, one look-up for each extent, whatever its key type. What follows the last
+  extent before a node that cannot be read is "not read", also in the node before it, as `fs/` cannot read it either. Where only a read tells whether
+  `fs/` takes nothing for zeroes or for damage (a shared extent that is not there, copies that are gone), one block is read to find out.
 - 2026-12-30: Without an output limit `export` steps over whatever has no data or cannot be read, by extent, as `winbcachefs` does (`blind_to()`,
   `data_from()`): one extent can claim 2 TiB. What a rescue cannot read is a hole. `cat` writes the zeroes of a hole, as on Linux, however many.
 - 2026-12-30: A full target ends an export only if a file without holes finds it full. One with holes is "not written" alone, exit 3, and the rest is

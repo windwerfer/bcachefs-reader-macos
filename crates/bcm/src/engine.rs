@@ -5,24 +5,26 @@
 
 use crate::damage::{Damage, Watch, devices_given, missing_devices, not_all_given};
 use crate::doubt::{ALL, Evidence};
+use crate::extents::{self, Extent, Extents, Holds, Pointer};
 use crate::report::Notes;
 use crate::trust::{self, CutOff, Named};
 use crate::walk::{File, Listed, Tree, host_shown, too_many_names};
 use crate::{host, origin, unlock};
+use bcachefs_kernel::btree::bkey::prelude::Form;
 use bcachefs_kernel::btree::bkey::{BkeySC, BkeyV, POS_MIN, pos, spos};
 use bcachefs_kernel::btree::iter::{BtreeIter, BtreeIterFlags};
 use bcachefs_kernel::btree::trans_attempt::TransAttempt;
 use bcachefs_kernel::c;
-use bcachefs_kernel::data::extents_format::ExtentPtr;
 use bcachefs_kernel::data::inline_data::InlineDataRef;
+use bcachefs_kernel::data::reflink::Indirect;
 use bcachefs_kernel::data::reflink_format::ReflinkP;
 use bcachefs_kernel::data::{
-    extents::{BkeyVExtents, ReadFlags},
+    extents::ReadFlags,
     ptrs::{BkeyVPtrs, Ptrs},
     read::{self, Rbio},
 };
 use bcachefs_kernel::errcode::{BchError, Found};
-use bcachefs_kernel::format::{Bpos, Btree, DegradedAction, ErrorAction};
+use bcachefs_kernel::format::{self, BkeyType, Bpos, Btree, DegradedAction, ErrorAction};
 use bcachefs_kernel::fs::{Fs, FsFlag, OpenFs};
 use bcachefs_kernel::opts::OptsGiven;
 use bcachefs_kernel::os::bio::{BioBox, BioSubmit, Buffer, io_buf};
@@ -54,14 +56,6 @@ use std::ops::{ControlFlow, Range, RangeInclusive};
 use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Once;
-
-/// What is the same for all the rest of an extent.
-enum Stretch {
-    /// Nothing of it can be read.
-    Unreadable,
-    /// It is longer than its data.
-    Zeroes,
-}
 
 /// The most one read asks for: as upstream's tools.
 const MAX_IO: u64 = 1 << 20;
@@ -287,116 +281,6 @@ impl Image {
     /// A damaged superblock can say 0, and next_multiple_of(0) panics.
     fn block(&self) -> u64 {
         self.fs().block_bytes().max(512)
-    }
-
-    /// Where the first data of file @inum at @from or after it is, if there is any.
-    fn first_data(
-        &self,
-        inum: SubvolInum,
-        from: u64,
-    ) -> std::result::Result<Option<u64>, BchError> {
-        let fs = self.fs();
-        let trans = bcachefs_kernel::btree_trans!(fs);
-        let (start, flags) = (pos(inum.inum, from >> 9), BtreeIterFlags::empty());
-        let mut iter = BtreeIter::new(&trans, Btree::extents, start, flags);
-        let first = subvolume::for_each_in_subvolume_max(
-            &trans,
-            &mut iter,
-            pos(inum.inum, u64::MAX),
-            inum.subvol,
-            flags,
-            |_, _, k| {
-                Ok(match k.extent_is_reservation(fs) {
-                    true => ControlFlow::Continue(()),
-                    false => ControlFlow::Break(Some(k.k.start_offset())),
-                })
-            },
-        );
-        let first = self.noted(first)?;
-        Ok(first.map(|sector| from.max(sector.saturating_mul(512))))
-    }
-
-    /// What the extent of file @inum at @from has for all that is left of it, however much it
-    /// claims, and where in the file that ends. None if it has data there, or there is none.
-    fn stretch(
-        &self,
-        inum: SubvolInum,
-        from: u64,
-    ) -> std::result::Result<Option<(Stretch, u64)>, BchError> {
-        let trans = bcachefs_kernel::btree_trans!(self.fs());
-        let (at, flags) = (from >> 9, BtreeIterFlags::empty());
-        let mut iter = BtreeIter::new(&trans, Btree::extents, pos(inum.inum, at), flags);
-        let mut shared = None;
-        let found = subvolume::for_each_in_subvolume_max(
-            &trans,
-            &mut iter,
-            pos(inum.inum, u64::MAX),
-            inum.subvol,
-            flags,
-            |_, _, k| {
-                let Some(skip) = at.checked_sub(k.k.start_offset()) else {
-                    return Ok(ControlFlow::Break(None));
-                };
-                let end = k.k.p.offset;
-                shared = k
-                    .arm::<ReflinkP>()
-                    .map(|p| (p.v().idx().saturating_add(skip), end));
-                Ok(ControlFlow::Break(match shared {
-                    Some(_) => None,
-                    None => self.stretch_of(k, skip).map(|s| (s, end)),
-                }))
-            },
-        )?;
-        drop(iter);
-        let found = match shared {
-            None => found,
-            Some((idx, end)) => {
-                // where nothing is shared, up to the next that is
-                let mut there = Some((Stretch::Unreadable, end));
-                let mut iter = BtreeIter::new(&trans, Btree::reflink, pos(0, idx), flags);
-                let last = idx.saturating_add(end - at);
-                iter.for_each_max(&trans, pos(0, last), |_, _, k| {
-                    let to = |sector: u64| end.min(at + (sector - idx));
-                    there = match idx.checked_sub(k.k.start_offset()) {
-                        None => Some((Stretch::Unreadable, to(k.k.start_offset()))),
-                        Some(skip) => self.stretch_of(k, skip).map(|s| (s, to(k.k.p.offset))),
-                    };
-                    Ok(ControlFlow::Break(()))
-                })?;
-                there
-            }
-        };
-        Ok(found.map(|(what, end)| (what, end.saturating_mul(512))))
-    }
-
-    /// What @k, an extent, has for all of it from its sector @skip on.
-    fn stretch_of(&self, k: BkeySC<'_>, skip: u64) -> Option<Stretch> {
-        let fs = self.fs();
-        if k.extent_is_reservation(fs) {
-            return None;
-        }
-        if let Some(data) = InlineDataRef::of(k) {
-            return match data.poisoned() || data.verify().is_err() {
-                true => Some(Stretch::Unreadable),
-                false => data
-                    .read_from((skip as usize) << 9)
-                    .is_empty()
-                    .then_some(Stretch::Zeroes),
-            };
-        }
-        let rcu = rcu::read_lock();
-        // a disk that was not given or never was, and nothing to make up for it
-        let gone = |p: &ExtentPtr| {
-            let dev = fs.dev_rcu(p.dev().into(), &rcu);
-            !dev.is_some_and(|ca| ca.is_online())
-        };
-        match k.arm::<Ptrs>() {
-            Some(ptrs) => ptrs
-                .ptrs_decoded(fs)
-                .all(|d| !d.p.has_ec && gone(d.ptr))
-                .then_some(Stretch::Unreadable),
-            None => Some(Stretch::Unreadable),
-        }
     }
 
     /// Where the extents of @range of file @inum start and end, and every block
@@ -669,6 +553,145 @@ fn folds(map: &UnicodeMap, name: &[u8]) -> bool {
     map.casefold(OsStr::from_bytes(name), &mut folded).is_ok()
 }
 
+/// The extents of a file.
+struct ExtentsOf<'a>(&'a Image, SubvolInum, &'a InodeUnpacked);
+
+impl ExtentsOf<'_> {
+    /// What @k has from its sector @skip on, if it has the data itself.
+    fn holds(&self, k: BkeySC<'_>, skip: u64) -> Holds {
+        let fs = self.0.fs();
+        if let Some(data) = InlineDataRef::of(k) {
+            return match data.poisoned() || data.verify().is_err() {
+                true => Holds::Unreadable,
+                false if data.read_from((skip as usize) << 9).is_empty() => Holds::Zeroes,
+                false => Holds::Data,
+            };
+        }
+        if k.is::<format::Error>() {
+            return Holds::Unreadable;
+        }
+        // as pick_read_device(): what has no pointers has no data, whatever it is
+        let Some(ptrs) = k.arm::<Ptrs>() else {
+            return Holds::Zeroes;
+        };
+        let rcu = rcu::read_lock();
+        let pointers = ptrs.ptrs_decoded(fs).map(|d| Pointer {
+            unwritten: d.ptr.unwritten(),
+            cached: d.ptr.cached(),
+            there: fs.dev_rcu(d.ptr.dev().into(), &rcu).is_some_and(|ca| {
+                ca.is_online() && !(d.ptr.cached() && ca.dev_ptr_stale(d.ptr, &rcu))
+            }),
+            in_stripe: d.p.has_ec,
+        });
+        extents::pointed_to(ptrs.poisoned(fs), skip, pointers)
+    }
+
+    /// The first extent at sector @idx of the shared ones or after it, in sectors from @idx on.
+    fn shared(&self, idx: u64, len: u64) -> Extent {
+        let trans = bcachefs_kernel::btree_trans!(self.0.fs());
+        let flags = BtreeIterFlags::empty();
+        let mut iter = BtreeIter::new(&trans, Btree::reflink, pos(0, idx), flags);
+        // where nothing is shared, up to the next that is
+        let mut there = (len, Holds::Unreadable);
+        let last = pos(0, idx.saturating_add(len));
+        let found = iter.for_each_max(&trans, last, |_, _, k| {
+            if k.k.key_type() == BkeyType::whiteout {
+                return Ok(ControlFlow::Continue(()));
+            }
+            there = match idx.checked_sub(k.k.start_offset()) {
+                None => (k.k.start_offset() - idx, Holds::Unreadable),
+                Some(skip) => {
+                    let holds = match self.holds(k, skip) {
+                        // not what a pointer may lead to
+                        Holds::Zeroes if !k.is::<Indirect>() => Holds::Nothing,
+                        holds => holds,
+                    };
+                    (k.k.p.offset.saturating_sub(idx), holds)
+                }
+            };
+            Ok(ControlFlow::Break(()))
+        });
+        if self.0.noted(found).is_err() {
+            let at = spos(0, idx.saturating_add(1), 0);
+            let end = origin::unreadable_to(self.0.fs(), Btree::reflink, at);
+            let end = if end.inode == 0 { end.offset } else { u64::MAX };
+            there = (end.saturating_sub(idx).max(1), Holds::Unreadable);
+        }
+        Extent {
+            start: 0,
+            end: there.0.min(len),
+            holds: there.1,
+        }
+    }
+}
+
+impl Extents for ExtentsOf<'_> {
+    type Error = BchError;
+
+    fn next(&self, at: u64) -> std::result::Result<Option<Extent>, BchError> {
+        let &ExtentsOf(img, inum, _) = self;
+        let mut shared = None;
+        let found = {
+            let trans = bcachefs_kernel::btree_trans!(img.fs());
+            // a read finds a whiteout too, and what is after it need not be readable
+            let flags = BtreeIterFlags::NOFILTER_WHITEOUTS;
+            let mut iter = BtreeIter::new(&trans, Btree::extents, pos(inum.inum, at), flags);
+            let found = subvolume::for_each_in_subvolume_max(
+                &trans,
+                &mut iter,
+                pos(inum.inum, u64::MAX),
+                inum.subvol,
+                flags,
+                |_, _, k| {
+                    // but not one of this kind
+                    if k.k.key_type() == BkeyType::whiteout {
+                        return Ok(ControlFlow::Continue(()));
+                    }
+                    let (start, end) = (k.k.start_offset(), k.k.p.offset);
+                    let skip = at.saturating_sub(start);
+                    shared = k
+                        .arm::<ReflinkP>()
+                        .map(|p| p.v().idx().saturating_add(skip));
+                    let holds = self.holds(k, skip);
+                    Ok(ControlFlow::Break(Some(Extent { start, end, holds })))
+                },
+            );
+            img.noted(found)?
+        };
+        let (Some(e), Some(idx)) = (found, shared) else {
+            return Ok(found);
+        };
+        let start = at.max(e.start);
+        if start >= e.end {
+            return Ok(found);
+        }
+        let of_it = self.shared(idx, e.end - start);
+        Ok(Some(Extent {
+            start,
+            end: start + of_it.end,
+            holds: of_it.holds,
+        }))
+    }
+
+    fn unknown_to(&self, at: u64) -> u64 {
+        let &ExtentsOf(img, inum, _) = self;
+        // an extent is where it ends
+        let at = spos(inum.inum, at.saturating_add(1), 0);
+        let end = origin::unreadable_to(img.fs(), Btree::extents, at);
+        match end.inode == inum.inum {
+            true => end.offset,
+            false => u64::MAX,
+        }
+    }
+
+    fn reads(&self, at: u64) -> bool {
+        let &ExtentsOf(img, inum, bi) = self;
+        let block = img.block() as usize;
+        img.read_aligned(inum, bi, at.saturating_mul(512), block)
+            .is_ok()
+    }
+}
+
 impl Tree for Image {
     fn inode(&self, inum: SubvolInum) -> Result<InodeUnpacked> {
         let found = {
@@ -762,30 +785,15 @@ impl Tree for Image {
         Some(cuts)
     }
 
-    fn data_from(&self, (inum, _): File<'_>, from: u64) -> Option<u64> {
-        let first = match self.first_data(inum, from) {
-            Ok(Some(first)) if first == from => first,
-            Ok(first) => return first,
-            Err(_) => return Some(from),
-        };
-        match self.stretch(inum, from) {
-            Ok(Some((Stretch::Zeroes, end))) => self.first_data(inum, end).unwrap_or(Some(end)),
-            _ => Some(first),
-        }
+    fn data_from(&self, (inum, bi): File<'_>, from: u64) -> Option<u64> {
+        let end = bi.bi_size.div_ceil(512);
+        let data = extents::data_from(&ExtentsOf(self, inum, bi), from >> 9, end)?;
+        Some(from.max(data.saturating_mul(512)))
     }
 
-    fn blind_to(&self, (inum, _): File<'_>, from: u64) -> Option<u64> {
-        if self.first_data(inum, from).is_ok() {
-            return match self.stretch(inum, from) {
-                Ok(Some((Stretch::Unreadable, end))) => Some(end),
-                _ => None,
-            };
-        }
-        let end = origin::unreadable_to(self.fs(), Btree::extents, spos(inum.inum, from >> 9, 0));
-        Some(match end.inode == inum.inum {
-            true => end.offset.saturating_mul(512),
-            false => u64::MAX,
-        })
+    fn blind_to(&self, (inum, bi): File<'_>, from: u64) -> Option<u64> {
+        let end = extents::blind_to(&ExtentsOf(self, inum, bi), from >> 9)?;
+        Some(end.saturating_mul(512))
     }
 
     fn evidence(&self, (inum, _): File<'_>) -> Evidence {

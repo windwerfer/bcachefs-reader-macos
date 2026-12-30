@@ -50,6 +50,9 @@ What broke, or will if nobody knows. Short entries: what, why, what to do. Newes
   (RCU traits). Check with `cargo build`; no Mac or linker is needed for the library.
 - **`os_sync_*` needs macOS 14.4** and takes 4 or 8 bytes, not single bytes. The older `__ulock_*` calls
   are private. The calls are linked directly, so an older macOS should refuse to start the program.
+- **A hole cannot always be read:** an extent is in the node that its end is in, so `fs/` looks for the next one to know that there is none, and fails if
+  that node is damaged. A walk over the extents must keep how far it came: before that all is known, after it nothing. And more than a hole reads as zeroes:
+  reservations, whiteouts, any key without pointers, inline data that is shorter than its extent, each up to 2 TiB.
 - **A raw disk takes only whole blocks of its own**, and the engine reads single 512-byte sectors. `source.rs`
   reads a disk through a buffer of whole blocks; do not bypass it.
 - **Opening a named pipe waits for its other end,** and a serial `/dev/tty.*` for a carrier. Look at what a path is

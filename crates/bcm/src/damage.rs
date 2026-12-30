@@ -6,7 +6,6 @@
 //! wrong.
 
 use crate::journal::{Journal, Older};
-use crate::left::LastUse;
 use bcachefs_kernel::format::{Btree, CsumType, JsetEntryType, Sb, SbFieldExt};
 use bcachefs_kernel::fs::{Fs, FsFlag};
 use bcachefs_kernel::init::dev::SbHandle;
@@ -230,9 +229,21 @@ impl Watch {
         self.rootless & bit(btree) != 0
     }
 
-    /// How the last computer that wrote to the filesystem left it.
-    pub fn last_use(&self) -> LastUse {
-        self.journal.last_use()
+    /// Whether the last changes were cut off, and nothing else is wrong with the journal.
+    pub fn cut_off(&self) -> bool {
+        self.journal.cut_off
+    }
+
+    /// Whether the disk is marked as having lost data before this open that can matter.
+    pub fn marked(&self, fs: &Fs) -> bool {
+        let btrees = (0..BTREES).map(Btree);
+        btrees
+            .filter(|&b| matters_to(fs, b))
+            .any(|b| self.lost_earlier(b))
+    }
+
+    fn lost_earlier(&self, btree: Btree) -> bool {
+        self.marked & bit(btree) != 0
     }
 
     /// Whether a superblock has no checksum: what it says may be wrong.
@@ -244,7 +255,7 @@ impl Watch {
     /// of which so many of so many @devices were @given.
     pub fn superblock_damage(&self, (given, devices): (usize, usize)) -> Option<Damage> {
         self.superblocks.differ.then(|| Damage {
-            cause: cause(given, devices, false, true),
+            cause: cause(given, devices, false),
             found: Found {
                 superblock: true,
                 ..Found::default()
@@ -290,7 +301,8 @@ impl Watch {
     }
 
     /// What is lost so far, if it can matter to what was read; if something could not
-    /// be read (@unread), that may be a missing device. It is asked for each file of an
+    /// be read (@unread), that may be a missing device. What is only marked as lost before this
+    /// open is no loss of a read: marked() says it. It is asked for each file of an
     /// export, so it reads no device.
     pub fn damage(&self, fs: &Fs, unread: bool) -> Option<Damage> {
         self.look(fs);
@@ -298,7 +310,10 @@ impl Watch {
         let (given, devices) = devices_given(fs);
         let lost: Vec<Btree> = (0..BTREES)
             .map(Btree)
-            .filter(|&b| matters_to(fs, b) && (fs.btree_lost_data(b) || lost_now(b)))
+            .filter(|&b| {
+                let new = fs.btree_lost_data(b) && !self.lost_earlier(b);
+                matters_to(fs, b) && (new || lost_now(b))
+            })
             .collect();
         let found = Found {
             superblock: self.superblocks.differ,
@@ -312,24 +327,13 @@ impl Watch {
             btrees: lost.iter().map(|b| b.to_string()).collect(),
             files: lost.iter().any(|&b| hides_files(b)),
         };
-        if !found.any() {
-            return nothing_lost(given, devices, unread);
+        match (&found.older, found.any()) {
+            (None, false) => nothing_lost(given, devices, unread),
+            (_, any) => Some(Damage {
+                cause: cause(given, devices, !any),
+                found,
+            }),
         }
-        let earlier = |b: &Btree| self.marked & bit(*b) != 0;
-        let new = found.superblock
-            || found.repaired
-            || found.journal != 0
-            || found.failed_reads != 0
-            || found.other
-            || lost.iter().any(|b| !earlier(b) || lost_now(*b));
-        let marked = lost.iter().any(earlier);
-        Some(Damage {
-            cause: match given >= devices && !marked && !new {
-                true => Cause::Older,
-                false => cause(given, devices, marked, new),
-            },
-            found,
-        })
     }
 }
 
@@ -438,11 +442,11 @@ struct Found {
 }
 
 impl Found {
+    /// Anything but an older state.
     fn any(&self) -> bool {
         self.superblock
             || self.repaired
             || self.journal != 0
-            || self.older.is_some()
             || self.failed_reads != 0
             || self.other
             || !self.btrees.is_empty()
@@ -482,23 +486,20 @@ impl fmt::Display for Found {
 enum Cause {
     /// So many devices given, of so many.
     DeviceMissing(usize, usize),
-    /// All of it was noted on the image before.
-    Marked,
-    /// Damage met now; whether some was noted on the image before.
-    Damaged { marked: bool },
+    Damaged,
     /// Nothing but that the newest changes were left out.
     Older,
 }
 
 /// Without all its devices a filesystem looks damaged: whether it is shows
-/// only once they are all given.
-fn cause(given: usize, devices: usize, marked: bool, new: bool) -> Cause {
+/// only once they are all given. @older: nothing is wrong but that.
+fn cause(given: usize, devices: usize, older: bool) -> Cause {
     if given < devices {
         Cause::DeviceMissing(given, devices)
-    } else if marked && !new {
-        Cause::Marked
+    } else if older {
+        Cause::Older
     } else {
-        Cause::Damaged { marked }
+        Cause::Damaged
     }
 }
 
@@ -578,11 +579,6 @@ impl Damage {
         }
     }
 
-    /// Whether an older state than the newest is read.
-    pub fn older(&self) -> bool {
-        self.found.older.is_some()
-    }
-
     #[cfg(test)]
     pub fn of_a_missing_device() -> Self {
         Damage {
@@ -605,7 +601,7 @@ impl Damage {
     #[cfg(test)]
     pub fn of_btrees(btrees: &[&str]) -> Self {
         Damage {
-            cause: Cause::Damaged { marked: false },
+            cause: Cause::Damaged,
             found: Found {
                 btrees: btrees.iter().map(|&b| b.to_owned()).collect(),
                 files: (0..BTREES)
@@ -617,11 +613,8 @@ impl Damage {
     }
 }
 
-/// What an older state is, in the words that scripts/images/hostile.py looks for.
-pub const OLDER: &str = "this is an older state of the image";
-
-/// What is said of a disk that lost data before this use of it.
-const MARKED: &str = "This disk is marked as having lost data earlier.";
+/// What is said of an older state.
+const OLDER: &str = "The newest changes on this disk are damaged and were left out.";
 
 /// That the index is damaged; what became of the @files that nobody can check for that,
 /// if there are any; and whether files may be @missing that nobody can name.
@@ -638,23 +631,19 @@ pub fn index_damaged(files: Option<&str>, missing: bool) -> String {
 impl Damage {
     /// It in words, a line each, with what became of the @files that nobody can check.
     pub fn lines(&self, files: Option<&str>) -> Vec<String> {
-        let mut lines = Vec::new();
-        if self.older() {
-            lines.push(format!(
-                "{OLDER}: the newest changes in it are damaged, or a power cut stopped them, and \
-                 are left out. Newer files or changes can be missing."
-            ));
-        }
-        if let Cause::Marked | Cause::Damaged { marked: true } = self.cause {
-            lines.push(MARKED.into());
-        }
         if let Cause::DeviceMissing(given, devices) = self.cause {
-            lines.push(format!(
-                "{}: files may be missing or wrong. What was read is still there.",
-                missing_device(given, devices)
-            ));
-            lines.push(give_all());
-        } else if files.is_some() || matches!(self.cause, Cause::Damaged { .. }) {
+            // whether the newest changes are damaged shows only once all disks are there
+            let missing = missing_device(given, devices);
+            return vec![
+                format!("{missing}: files may be missing or wrong. What was read is still there."),
+                give_all(),
+            ];
+        }
+        let mut lines = Vec::new();
+        if self.found.older.is_some() {
+            lines.push(OLDER.into());
+        }
+        if files.is_some() || self.cause == Cause::Damaged {
             lines.push(index_damaged(files, self.found.files));
         }
         lines
@@ -662,7 +651,8 @@ impl Damage {
 
     /// What exactly is damaged, for an expert.
     pub fn details(&self) -> Option<String> {
-        self.found.any().then(|| self.found.to_string())
+        let found = &self.found;
+        (found.any() || found.older.is_some()).then(|| found.to_string())
     }
 }
 
@@ -831,42 +821,37 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_device_comes_before_damage_and_a_mark_is_told_apart() {
-        use Cause::{Damaged, DeviceMissing, Marked};
-        assert_eq!(cause(1, 2, true, true), DeviceMissing(1, 2));
-        assert_eq!(cause(2, 2, true, false), Marked);
-        assert_eq!(cause(1, 1, true, true), Damaged { marked: true });
-        assert_eq!(cause(1, 1, false, true), Damaged { marked: false });
+    fn a_missing_device_comes_before_damage() {
+        assert_eq!(cause(1, 2, true), Cause::DeviceMissing(1, 2));
+        assert_eq!(cause(2, 2, true), Cause::Older);
+        assert_eq!(cause(1, 1, false), Cause::Damaged);
     }
 
     #[test]
-    fn an_older_state_is_said_alone_and_before_any_other_damage() {
+    fn what_was_marked_before_is_told_by_its_btree() {
+        let mut w = watch();
+        w.marked = bit(Btree::dirents);
+        assert!(w.lost_earlier(Btree::dirents) && !w.lost_earlier(Btree::inodes));
+        assert!(!w.noted(Btree::dirents), "no damage of now");
+    }
+
+    #[test]
+    fn an_older_state_is_one_sentence_before_any_other_damage() {
+        let of = |cause| Damage {
+            cause,
+            ..Damage::of_an_older_state()
+        };
         let alone = Damage::of_an_older_state();
         assert_eq!(alone.state(), State::Damaged);
-        let said = alone.lines(None);
-        assert_eq!(said.len(), 1, "{said:?}");
-        assert!(said[0].starts_with("this is an older state of the image: "));
-        let details = alone.details().unwrap();
+        assert_eq!(alone.lines(None), [OLDER]);
         assert_eq!(
-            details,
+            alone.details().unwrap(),
             "journal entries left out: all after 4, the newest seen is 8"
         );
-        for (cause, words) in [
-            (
-                Cause::Damaged { marked: false },
-                "Part of the disk's index is damaged.",
-            ),
-            (Cause::Marked, MARKED),
-            (Cause::DeviceMissing(1, 2), "a device of this filesystem"),
-        ] {
-            let damage = Damage {
-                cause,
-                ..Damage::of_an_older_state()
-            };
-            let said = damage.lines(None);
-            assert!(said[0].starts_with(OLDER), "{said:?}");
-            assert!(said[1].starts_with(words), "{said:?}");
-        }
+        let index = "Part of the disk's index is damaged.";
+        assert_eq!(of(Cause::Damaged).lines(None), [OLDER, index]);
+        let missing = of(Cause::DeviceMissing(1, 2)).lines(None).concat();
+        assert!(!missing.contains(OLDER), "{missing}");
     }
 
     #[test]
@@ -911,16 +896,12 @@ mod tests {
             let files = format!("{index}. {}{end}", FILES.unwrap());
             assert_eq!(said(btree, FILES), [files]);
         }
-        let marked = |cause| Damage {
-            cause,
+        // whether the index is damaged shows only once all disks are there
+        let missing = Damage {
+            cause: Cause::DeviceMissing(1, 2),
             ..Damage::of_btrees(&["extents"])
         };
-        assert_eq!(marked(Cause::Marked).lines(None), [MARKED]);
-        assert_eq!(marked(Cause::Marked).lines(FILES).len(), 2);
-        let both = marked(Cause::Damaged { marked: true });
-        assert_eq!(both.lines(None).len(), 2);
-        // whether the index is damaged shows only once all disks are there
-        let missing = marked(Cause::DeviceMissing(1, 2)).lines(FILES);
-        assert!(!missing.concat().contains("index"), "{missing:?}");
+        let missing = missing.lines(FILES).concat();
+        assert!(!missing.contains("index"), "{missing}");
     }
 }

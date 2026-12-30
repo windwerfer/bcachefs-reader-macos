@@ -25,9 +25,8 @@ What broke, or will if nobody knows. Short entries: what, why, what to do. Newes
 - **The time of the last mount can be newer than all of the journal:** a mount that was cut off before it wrote an entry leaves
   that. An entry older than the last mount is from an earlier use only if a newer one is there.
 - **A disk can be marked clean though it was not removed safely:** the mark stays for some seconds after a mount, and a disk
-  pulled out then has lost what was changed. `fs/` reads the clean state and says nothing. `used_since_clean()` in `journal.rs`
-  looks for newer entries. A higher number alone proves nothing: entries of an earlier use stay behind the end of the journal
-  until they are written over. Only one written after the last mount counts.
+  pulled out then has lost what was changed. `fs/` reads the clean state and says nothing, nor does `bcm`
+  ([G53](gaps.md)). Entries of an earlier use stay behind the end of the journal until they are written over.
 - **Finder writes a `.DS_Store` into any folder whose window is open,** also into the target of a running export. It must not
   count as "this folder is not empty", nor be replaced: `FINDERS` in `crates/bcm/src/export.rs`.
 - **A name or label of an image can hold what a terminal obeys** (colours, its title, text over other text). Our own messages

@@ -6,16 +6,15 @@
 //! stored only once a flush is on the disk (fs/journal/write.rs), so entries that were
 //! never flushed are no loss. Going back by one flush is what a power cut or a disk pulled
 //! out leaves, and no damage; that the newest was damaged later nobody can tell. Going back
-//! further, or nobody can tell how far, is damage. That numbers are missing is not: what was
+//! further is damage. That numbers are missing is not: what was
 //! never flushed is often not there.
 
 use crate::damage::devices_given;
-use crate::left::{LastUse, Left};
 use bcachefs_kernel::btree::journal_overlay::JournalPtr;
 use bcachefs_kernel::c;
 use bcachefs_kernel::data::checksum::csum_vstruct;
 use bcachefs_kernel::errcode::BchError;
-use bcachefs_kernel::format::{CsumType, Jset, Sb, SbFieldClean};
+use bcachefs_kernel::format::{CsumType, Jset, Sb};
 use bcachefs_kernel::fs::{Fs, FsFlag};
 use bcachefs_kernel::journal::seq_blacklist_format::SbFieldJournalSeqBlacklist;
 use bcachefs_kernel::os::bio::{Bio, BioBox, BioSubmit, Buffer, IoBuf, io_buf};
@@ -32,13 +31,10 @@ use std::ops::Range;
 pub struct Journal {
     /// Entries replayed whose checksum is wrong: their keys may be too.
     pub unverified: usize,
-    /// More than one flush newer than all that are replayed was left out, or may have been.
+    /// More than one flush newer than all that are replayed was left out, or a whole one.
     pub older: Option<Older>,
-    left: Left,
-    /// When the last use began, 0 if no disk says it.
-    mounted: u64,
-    /// When the newest entry was written, 0 if none says it.
-    written: u64,
+    /// If not that: the last changes were cut off.
+    pub cut_off: bool,
 }
 
 /// An older state than the newest that was on the disk.
@@ -94,17 +90,10 @@ impl Entry {
 
 impl Journal {
     /// Of @fs, just opened from devices with the superblocks @sbs, as they are on the disks:
-    /// the open puts the time of now in memory. A clean filesystem's journal is not read.
+    /// the open adds to them in memory. A clean filesystem's journal is not read.
     pub fn of(fs: &Fs, sbs: &[&Sb]) -> Self {
-        let mounted = last_mount(sbs);
-        let skipped = Skipped::of(sbs);
         if fs.flags.get(FsFlag::clean_recovery) {
-            let used = used_since_clean(fs, sbs, &skipped);
-            return Journal {
-                left: if used { Left::InUse } else { Left::ShutDown },
-                mounted,
-                ..Journal::default()
-            };
+            return Journal::default();
         }
         let Some(keys) = fs.journal_keys_get() else {
             return Journal::default();
@@ -119,27 +108,13 @@ impl Journal {
             .all_replays()
             .flat_map(|(i, j)| i.ptrs().iter().map(move |p| (j.seq.get(), p)))
             .collect();
-        let times = keys
-            .value()
-            .all_replays()
-            .filter(|(i, _)| i.csum_good)
-            .map(|(i, _)| i.datetime());
-        let written = times.max().unwrap_or(0);
         let last_read = last_read(keys.value().all_replays().map(|(i, j)| {
             let time = if i.csum_good { i.datetime() } else { 0 };
             (Entry::new(j, !i.ignored(), i.csum_good), time)
         }));
-        Journal {
-            mounted,
-            written,
-            ..Journal::new(&entries, &skipped, |known| {
-                missed(fs, sbs, &copies, known, last_read)
-            })
-        }
-    }
-
-    pub fn last_use(&self) -> LastUse {
-        LastUse::new(self.left, self.mounted, self.written)
+        Journal::new(&entries, &Skipped::of(sbs), |known| {
+            missed(fs, sbs, &copies, known, last_read)
+        })
     }
 
     /// Of @entries. One not replayed changes no answer, unless it is newer than all that
@@ -154,12 +129,12 @@ impl Journal {
         let missed = missed(&known);
         let unnumbered = missed.unnumbered;
         let (mut flushes, mut found) = (missed.flushes, missed.others);
-        let mut unclear = missed.unclear;
+        let mut damaged = missed.whole;
         for e in entries.iter().filter(|e| known.newer(e.seq)) {
             found.insert(e.seq);
             if e.flush {
                 flushes.insert(e.seq);
-                unclear |= e.good;
+                damaged |= e.good;
             }
         }
         found.extend(&flushes);
@@ -167,17 +142,15 @@ impl Journal {
             true => flushes.len().max(unnumbered),
             false => flushes.len().saturating_add(unnumbered),
         };
-        unclear |= lost > 1 || (replayed.is_none() && lost != 0);
-        let cut_off = lost != 0 || unclear || (replayed.is_some() && known.any_missing(&found));
+        damaged |= lost > 1 || (replayed.is_none() && lost != 0);
+        let cut_off = lost != 0 || (replayed.is_some() && known.any_missing(&found));
         Journal {
             unverified: entries.iter().filter(|e| e.replayed && !e.good).count(),
-            older: unclear.then(|| Older {
+            older: damaged.then(|| Older {
                 read: newest,
                 seen: found.last().copied().unwrap_or(newest),
             }),
-            left: if cut_off { Left::CutOff } else { Left::InUse },
-            mounted: 0,
-            written: 0,
+            cut_off: cut_off && !damaged,
         }
     }
 }
@@ -251,55 +224,11 @@ fn own_member(sbs: &[&Sb], idx: u8) -> Option<Member> {
     sb_member(own, idx.into())
 }
 
-/// When the devices with the superblocks @sbs were last mounted, 0 if nobody knows.
-fn last_mount(sbs: &[&Sb]) -> u64 {
-    let members = sbs
-        .iter()
-        .filter_map(|&sb| sb_member(sb, sb.dev_idx.into()));
-    let times: Vec<_> = members.map(|m| m.last_mount.get()).collect();
-    of_one_mount(&times)
-}
-
-/// The oldest of the @times at which each device was last mounted. 0 if they are not of one
-/// mount: then a device was away, and none of them is that of the last use of all.
-fn of_one_mount(times: &[u64]) -> u64 {
-    const APART: u64 = 60; // seconds; one mount takes them one after another
-    let first = times.iter().min().copied().unwrap_or(0);
-    let last = times.iter().max().copied().unwrap_or(0);
-    if last - first > APART { 0 } else { first }
-}
-
 /// When the newest of @entries that was replayed was written, of entries and their times: 0
 /// if it does not say. Not the latest time of all: a clock can be set back during a use.
 fn last_read(entries: impl Iterator<Item = (Entry, u64)>) -> u64 {
     let read = entries.filter(|(e, _)| e.replayed);
     read.max_by_key(|(e, _)| e.seq).map_or(0, |(_, time)| time)
-}
-
-/// Whether something was written to @fs after its superblocks @sbs were marked clean: the
-/// mark is taken away only some seconds after a mount, and a disk pulled out before has lost
-/// what was changed. `fs/` then reads the clean state, not the journal; the mark says where
-/// the journal goes on. If a bucket cannot be read nobody can tell, and the answer is yes:
-/// that gives a note, and no error, as the state that is read is whole.
-fn used_since_clean(fs: &Fs, sbs: &[&Sb], skipped: &Skipped) -> bool {
-    let marks = sbs.iter().filter_map(|sb| sb.field::<SbFieldClean>());
-    let Some(newest) = marks.map(|c| c.journal_seq.get()).max() else {
-        return false;
-    };
-    let (known, jsets) = (Known { newest, skipped }, Jsets::of(fs));
-    fs.online_members().any(|ca| {
-        let Some(member) = own_member(sbs, ca.dev_idx) else {
-            return false;
-        };
-        let ring = ca.with_journal_ring(|r| r.buckets().to_vec());
-        let last = member.last_journal_bucket.get() as usize;
-        let since = member.last_mount.get();
-        let ends = [last, last.saturating_add(1) % ring.len().max(1)];
-        ends.iter().filter_map(|&b| ring.get(b)).any(|&bucket| {
-            read(&ca, bucket, ca.bucket_bytes() as usize)
-                .is_none_or(|mut data| jsets.any_written(&mut data, &known, since))
-        })
-    })
 }
 
 /// How the journal entries of a filesystem are told from other data.
@@ -344,32 +273,6 @@ impl<'a> Jsets<'a> {
         } else {
             Sum::Wrong
         }
-    }
-
-    /// Whether @bucket has an entry newer than what is @known, written at the time @since or
-    /// later. An older one is left from a use before that one: a disk pulled out while it was
-    /// still marked clean is written again from the mark on, and what the next use does not
-    /// reach stays there for good.
-    fn any_written(&self, bucket: &mut [u8], known: &Known, since: u64) -> bool {
-        let mut sums = Sums::of(bucket);
-        let mut at = 0;
-        while let Some(place) = bucket.get_mut(at..) {
-            at += self.block();
-            let seq = self.first(place);
-            if seq == 0 || !known.newer(seq) {
-                continue;
-            }
-            let Ok(j) = Jset::<Unvalidated>::from_bytes_mut(place) else {
-                continue;
-            };
-            if !sums.next(j, self).whole() {
-                continue;
-            }
-            if self.time(j).is_some_and(|time| time >= since) {
-                return true;
-            }
-        }
-        false
     }
 
     /// When @j, which is whole, was written: 0 if it does not say, None if it cannot be read.
@@ -433,9 +336,8 @@ struct Missed {
     copies: bool,
     /// The numbers of what was never flushed.
     others: BTreeSet<u64>,
-    /// A whole flush is there, which only damage before it can hide, or something cannot be
-    /// read.
-    unclear: bool,
+    /// A whole flush is there, which only damage before it can hide.
+    whole: bool,
 }
 
 /// The journal of one disk.
@@ -467,6 +369,9 @@ const BLANKS: usize = 4;
 /// its number can be damaged, or the write that should have replaced it lost. fs/ reads as many
 /// without a search (read_device()).
 const OLD: usize = 32;
+
+/// How many failed reads end the look at a disk: a dying one takes long for each.
+const FAILED: usize = 4;
 
 /// What the disks of @fs, with the superblocks @sbs, have that is newer than what is @known and
 /// not in @kept, the places of all entries the open kept, by number; the newest of these was
@@ -545,8 +450,8 @@ impl Missed {
     /// Adds what is in @ring at other places than the @kept ones. From the head on the first
     /// block of each bucket is read, up to @OLD old ones in a row, and all of a bucket only if it
     /// can hold something newer. One without a header ends nothing: it can be space never written
-    /// or a lost beginning. After an error nobody can tell, and a dying disk takes long for each:
-    /// so it is the last read.
+    /// or a lost beginning. Nor does one that cannot be read, but for the last of @FAILED: `fs/`
+    /// goes past it too, and what is behind it can show that the state read is an older one.
     fn search(
         &mut self,
         mut ring: Ring<impl FnMut(usize, usize) -> Option<IoBuf>>,
@@ -555,17 +460,19 @@ impl Missed {
         jsets: &Jsets,
     ) {
         if ring.buckets > MAX_BUCKETS {
-            self.unclear = true;
             return;
         }
         let (head, newest) = ring.head.unwrap_or_default();
         let mut first = vec![0; ring.buckets];
-        let mut old = 0;
+        let (mut old, mut unread) = (0, BTreeSet::new());
         for n in 1..=ring.buckets {
             let b = (head + n) % ring.buckets;
             let Some(block) = (ring.read)(b, jsets.block()) else {
-                self.unclear = true;
-                return;
+                unread.insert(b);
+                if unread.len() == FAILED {
+                    break;
+                }
+                continue;
             };
             let seq = jsets.first(&block);
             if let Some(first) = first.get_mut(b) {
@@ -583,9 +490,15 @@ impl Missed {
         let none = BTreeSet::new();
         let mut unnumbered = 0;
         for b in worth_reading(&first, ring.head.map(|h| h.0), known) {
+            if unread.contains(&b) {
+                continue;
+            }
             let Some(mut data) = (ring.read)(b, ring.bytes) else {
-                self.unclear = true;
-                return;
+                unread.insert(b);
+                if unread.len() >= FAILED {
+                    break;
+                }
+                continue;
             };
             unnumbered += self.look(
                 &mut data,
@@ -663,7 +576,7 @@ impl Missed {
                 continue;
             }
             let flush = !no_flush || (sum != Sum::Right && last_seq);
-            self.unclear |= magic && flush && sum != Sum::Wrong;
+            self.whole |= magic && flush && sum.whole();
             let of_its_kind = if flush {
                 &mut self.flushes
             } else {
@@ -722,11 +635,11 @@ mod tests {
         Skipped::new(ranges.iter().map(|r| r.0..r.1).collect())
     }
 
-    const ONE_BACK: (Option<(u64, u64)>, Left) = (None, Left::CutOff);
-    const NONE_BACK: (Option<(u64, u64)>, Left) = (None, Left::InUse);
+    const ONE_BACK: (Option<(u64, u64)>, bool) = (None, true);
+    const NONE_BACK: (Option<(u64, u64)>, bool) = (None, false);
 
-    fn further(read: u64, seen: u64) -> (Option<(u64, u64)>, Left) {
-        (Some((read, seen)), Left::CutOff)
+    fn further(read: u64, seen: u64) -> (Option<(u64, u64)>, bool) {
+        (Some((read, seen)), false)
     }
 
     #[test]
@@ -751,7 +664,7 @@ mod tests {
             entries.extend(above);
             let got = journal(&entries, &[], Missed::default());
             let older = want.0.map(|(read, seen)| Older::new(read, seen));
-            assert_eq!((got.older, got.left), (older, want.1), "{entries:?}");
+            assert_eq!((got.older, got.cut_off), (older, want.1), "{entries:?}");
             assert_eq!(got.unverified, 0);
         }
         let nothing = journal(&[flush(15)], &[], Missed::default());
@@ -777,7 +690,7 @@ mod tests {
             let mut entries: Vec<_> = (13..=15).map(|seq| replayed(seq, GOOD)).collect();
             entries.extend(above.iter().map(|&seq| left_out(seq, GOOD, false)));
             let got = journal(&entries, ranges, Missed::default());
-            (got.older.map(|o| (o.read, o.seen)), got.left)
+            (got.older.map(|o| (o.read, o.seen)), got.cut_off)
         };
         assert_eq!(state(&[17, 18], &[]), ONE_BACK, "16's header is destroyed");
         assert_eq!(state(&[16, 18], &[]), ONE_BACK);
@@ -794,7 +707,7 @@ mod tests {
         assert_eq!(state(&[16, 17], &[(15, 18)]), NONE_BACK);
         // one missing below the newest is an error of the open
         let below = [replayed(13, GOOD), replayed(15, GOOD)];
-        assert_eq!(journal(&below, &[], Missed::default()).left, Left::InUse);
+        assert!(!journal(&below, &[], Missed::default()).cut_off);
     }
 
     /// @flushes and @others by number, and so many @unnumbered.
@@ -809,9 +722,9 @@ mod tests {
 
     #[test]
     fn what_the_open_missed_counts_too() {
-        let unclear = Missed {
-            unclear: true,
-            ..Missed::default()
+        let whole = Missed {
+            whole: true,
+            ..found(&[16], &[], 0)
         };
         let copies = |missed| Missed {
             copies: true,
@@ -824,7 +737,7 @@ mod tests {
             (vec![17], found(&[], &[16], 0), NONE_BACK),
             (vec![], found(&[17], &[], 0), ONE_BACK),
             (vec![], found(&[16, 17], &[], 0), further(15, 17)),
-            (vec![], unclear, further(15, 15)),
+            (vec![], whole, further(15, 16)),
             (vec![], found(&[], &[], 1), ONE_BACK),
             (vec![], found(&[], &[], 2), further(15, 15)),
             (vec![], found(&[16], &[], 1), further(15, 16)),
@@ -837,7 +750,7 @@ mod tests {
             let said = format!("{above:?} {missed:?}");
             let got = journal(&entries, &[], missed);
             let older = got.older.map(|o| (o.read, o.seen));
-            assert_eq!((older, got.left), want, "{said}");
+            assert_eq!((older, got.cut_off), want, "{said}");
         }
     }
 
@@ -851,7 +764,7 @@ mod tests {
         ];
         let state = |ranges: &[(u64, u64)]| {
             let got = journal(&entries, ranges, Missed::default());
-            (got.older.map(|o| (o.read, o.seen)), got.left)
+            (got.older.map(|o| (o.read, o.seen)), got.cut_off)
         };
         assert_eq!(state(&[(16, 4200)]), ONE_BACK);
         assert_eq!(state(&[]), further(15, 4200));
@@ -867,19 +780,6 @@ mod tests {
         }
         assert_eq!(skipped(&[]).next(7), 7);
         assert_eq!(skipped(&[(7, u64::MAX)]).next(8), u64::MAX);
-    }
-
-    #[test]
-    fn disks_mounted_at_different_times_give_none() {
-        for (times, want) in [
-            (vec![], 0),
-            (vec![500], 500),
-            (vec![500, 560, 501], 500),
-            (vec![500, 561], 0),
-            (vec![0, 500], 0),
-        ] {
-            assert_eq!(of_one_mount(&times), want, "{times:?}");
-        }
     }
 
     const BLOCK: usize = 512;
@@ -1001,7 +901,7 @@ mod tests {
             list(&missed.flushes),
             list(&missed.others),
             missed.unnumbered,
-            missed.unclear,
+            missed.whole,
         )
     }
 
@@ -1150,12 +1050,27 @@ mod tests {
     }
 
     #[test]
-    fn a_bucket_that_cannot_be_read_leaves_it_unclear() {
+    fn a_bucket_that_cannot_be_read_is_gone_past() {
         let mut ring = ring_of_64(50);
         ring[20] = None;
         let (missed, blocks, whole) = searched(&ring, 0..51, 150, &[]);
-        assert_eq!(numbers(&missed), (vec![], vec![], 0, true));
-        assert_eq!((blocks, whole), (13 + 21, 0), "the disk may be dying");
+        assert_eq!(
+            numbers(&missed),
+            (vec![], vec![], 0, false),
+            "nobody can tell"
+        );
+        assert_eq!((blocks, whole), (13 + 1 + OLD, 1 + BLANKS));
+
+        // what is behind it shows that the state that is read is an older one
+        let mut ring = ring_of_64(50);
+        ring[49] = None;
+        let (missed, ..) = searched(&ring, 0..49, 148, &[]);
+        assert_eq!(numbers(&missed), (vec![150], vec![], 0, true));
+
+        // the disk may be dying
+        ring.iter_mut().skip(51).for_each(|b| *b = None);
+        let (_, blocks, _) = searched(&ring, 0..49, 148, &[]);
+        assert_eq!(blocks, 1 + FAILED);
     }
 
     #[test]
@@ -1173,7 +1088,7 @@ mod tests {
             skipped: &skipped(&[]),
         };
         missed.search(ring, &BTreeMap::new(), &known, &JSETS);
-        assert!(missed.unclear);
+        assert!(!missed.whole);
     }
 
     /// What is found behind the entry 15 in a bucket, if it is @second.
@@ -1291,7 +1206,7 @@ mod tests {
             numbers(&searched(&[Some(bucket(&blocks))], 0..0, 15, &[]).0)
         };
         assert_eq!(endless(false), (vec![], (16..24).collect(), 0, false));
-        assert_eq!(endless(true), ((16..24).collect(), vec![], 0, true));
+        assert_eq!(endless(true), ((16..24).collect(), vec![], 0, false));
         let j = flush(16);
         let j = Jset::<Unvalidated>::from_bytes(&j).unwrap();
         let mut sums = Sums {
@@ -1299,36 +1214,6 @@ mod tests {
         };
         let mut next = || sums.next(j, &JSETS);
         assert!(next() == Sum::Right && next() == Sum::Right && next() == Sum::Unread);
-    }
-
-    #[test]
-    fn only_what_the_last_use_wrote_says_that_a_clean_disk_was_used() {
-        let at = |seq, time| jset(seq, CRC, false, 0, time);
-        for (what, blocks, want) in [
-            ("nothing", vec![], false),
-            ("up to the mark", vec![at(15, 600)], false),
-            ("after the mount", vec![at(15, 400), at(16, 500)], true),
-            (
-                "left from the use before",
-                vec![at(15, 600), at(17, 499)],
-                false,
-            ),
-            ("both", vec![at(17, 499), at(18, 501)], true),
-            ("cut off", vec![torn(at(16, 600))], false),
-            (
-                "another filesystem's",
-                vec![without_magic(at(16, 600))],
-                false,
-            ),
-            ("skipped", vec![at(30, 600)], false),
-        ] {
-            let known = Known {
-                newest: 15,
-                skipped: &skipped(&[(20, 40)]),
-            };
-            let got = JSETS.any_written(&mut bucket(&blocks), &known, 500);
-            assert_eq!(got, want, "{what}");
-        }
     }
 
     #[test]

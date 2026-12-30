@@ -2,7 +2,7 @@
 //! The last words of an export: short, with numbers instead of names. Each
 //! entry was named when it was met, and is in the list.
 
-use crate::damage::{OLDER, State, give_all};
+use crate::damage::{State, give_all};
 
 /// The good files and links of an export: those left out were not asked for.
 #[derive(Default, Clone, Copy)]
@@ -44,17 +44,10 @@ pub struct Ending {
     pub list: Option<Result<String, String>>,
     /// Where it stopped early.
     pub stopped: Option<String>,
-    /// The image was read in an older state than its newest.
-    pub older: bool,
-    /// What to say of a disk that was not removed safely.
-    pub last_use: Option<&'static str>,
     /// What was to be exported could not be read at all.
     pub nothing: bool,
     pub rescue: bool,
 }
-
-/// What an older state means for an export.
-const CAN_BE_MISSING: &str = "newer files or changes can be missing";
 
 /// @n of something: @one, or @many.
 fn count(n: u64, one: &str, many: &str) -> String {
@@ -69,16 +62,6 @@ impl Ending {
         self.damaged + self.folders + self.unwritten + self.too_large + self.names != 0
     }
 
-    /// How old the state is, if the first line does not say it.
-    fn how_old(&self, early: bool, state: State) -> String {
-        match &self.last_use {
-            _ if self.older && !early && state == State::Damaged => String::new(),
-            _ if self.older => format!("\n  {OLDER}: {CAN_BE_MISSING}"),
-            Some(last_use) => format!("\n  {last_use}"),
-            None => String::new(),
-        }
-    }
-
     /// The first line of it.
     fn headline(&self, state: State, why: &str, copied: &str) -> String {
         match (&self.stopped, state) {
@@ -87,9 +70,6 @@ impl Ending {
                 format!(
                     "Export stopped at {path}: {why}. What comes after it was not copied; links come last."
                 )
-            }
-            (None, State::Damaged) if self.older => {
-                format!("Export finished, but {OLDER}: {CAN_BE_MISSING}.")
             }
             (None, State::DiskMissing(given, disks)) => format!(
                 "Export finished, but a disk of this file system is missing ({given} of {disks} \
@@ -118,9 +98,8 @@ impl Ending {
             text +=
                 &format!("\n  a disk of this file system is missing ({given} of {disks} given)");
         }
-        text += &self.how_old(early, state);
         let whole = !early && state == State::Healthy && !self.any_lost() && self.damage.is_empty();
-        if !whole && (self.good.copied != 0 || (self.older && !early)) {
+        if !whole && self.good.copied != 0 {
             text += &format!("\n  {copied}");
         }
         if self.good.links != 0 {
@@ -416,50 +395,6 @@ mod tests {
             end.text(State::Damaged, ""),
             "Export finished with errors.\n  2 files copied"
         );
-    }
-
-    #[test]
-    fn r1_an_older_state_is_said_in_every_ending() {
-        let older = "this is an older state of the image: newer files or changes can be missing";
-        let mut end = Ending {
-            good: copied(2),
-            older: true,
-            ..Ending::default()
-        };
-        assert_eq!(
-            end.text(State::Damaged, ""),
-            format!("Export finished, but {older}.\n  2 files copied")
-        );
-        let said = end.text(State::DiskMissing(1, 2), "");
-        let first = "Export finished, but a disk of this file system is missing (1 of 2 given).";
-        assert!(said.starts_with(&format!("{first}\n  {older}\n  2 files copied\n")));
-        end.stopped = Some("/c".into());
-        let said = end.text(State::Damaged, "full");
-        assert!(said.starts_with("Export stopped at /c: full."), "{said}");
-        assert!(said.ends_with(&format!("\n  {older}\n  2 files copied")));
-        let nothing = Ending {
-            older: true,
-            nothing: true,
-            ..Ending::default()
-        };
-        assert_eq!(
-            nothing.text(State::Damaged, "/: EIO"),
-            format!("Export finished, but nothing was copied: /: EIO\n  {older}")
-        );
-    }
-
-    #[test]
-    fn a_disk_not_removed_safely_is_said_after_the_first_line() {
-        let end = Ending {
-            last_use: Some("This disk was not removed safely"),
-            damaged: 1,
-            good: copied(2),
-            ..Ending::default()
-        };
-        let said = end.text(State::Healthy, "");
-        let start =
-            "Export finished with errors.\n  This disk was not removed safely\n  2 files copied\n";
-        assert!(said.starts_with(start), "{said}");
     }
 
     #[test]

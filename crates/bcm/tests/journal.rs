@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
-//! bcm on a filesystem that was not shut down, whose journal is damaged: one flush back is a
-//! note, more is an error, and neither is ever silent.
+//! bcm on a filesystem that was not shut down, whose journal is damaged: one flush back is
+//! said, more is an error, and neither is ever silent.
 
 mod common;
 
@@ -74,12 +74,9 @@ const MAGIC: usize = 16;
 const SEQ: usize = 24;
 const HEADER: usize = 56;
 
-/// In the superblock, in bytes: where its checksum begins to count, its flags with the bit of
-/// a clean shutdown, the journal's number at that, and the run of the journal's buckets.
+/// In the superblock, in bytes: where its checksum begins to count, and the run of the
+/// journal's buckets.
 const SUMMED: usize = 16;
-const FLAGS: usize = 144;
-const CLEAN: u8 = 1 << 1;
-const CLEAN_SEQ: usize = 1232;
 const RUN: usize = 7496;
 
 /// The internal UUID's place in the superblock, and what makes the magic of its first half
@@ -203,8 +200,9 @@ fn listed(image: &Image) -> Result<(Vec<String>, Option<i32>, String)> {
     Ok((names.map(str::to_owned).collect(), code, said))
 }
 
-const OLDER: &str = "this is an older state of the image";
-const NOTE: &str = "bcm: note: This disk was not removed safely. ";
+const OLDER: &str = "The newest changes on this disk are damaged and were left out.";
+const NOTE: &str =
+    "bcm: This disk was not removed safely. The last changes were cut off and are lost.\n";
 /// The time of the last mount in the superblock: 2026-12-25 06:54:46 UTC.
 const MOUNTED: u64 = 1_798_181_686;
 
@@ -223,7 +221,7 @@ fn assert_listed(name: &str, image: &Image, newest: bool, code: i32) -> Result<(
     assert_eq!(names, want, "{name}: {said}");
     assert_eq!(got, Some(code), "{name}: {said}");
     assert_eq!(said.contains(OLDER), code != 0, "{name}: {said}");
-    assert_eq!(said.contains(NOTE), code == 0, "{name}: {said}");
+    assert_eq!(said.contains(NOTE), code == 0 && !newest, "{name}: {said}");
     Ok(())
 }
 
@@ -348,6 +346,7 @@ fn whole_buckets_behind_a_blank_one_are_no_silent_loss() {
     };
     for (last, blank, code) in [
         (40, None, 0),
+        // nothing is behind it, so nobody can tell
         (40, Some(40), 0),
         (41, Some(40), 6),
         (45, Some(44), 6),
@@ -365,38 +364,17 @@ fn whole_buckets_behind_a_blank_one_are_no_silent_loss() {
             .collect();
         let name = format!("ring-{last}-{blank:?}");
         let made = image_with(&name, ring, &entries).unwrap();
+        if blank == Some(last) {
+            let (names, code, said) = listed(&made).unwrap();
+            assert_eq!(
+                (names, code),
+                (vec!["lost+found".into()], Some(0)),
+                "{said}"
+            );
+            assert!(!said.contains(OLDER) && !said.contains(NOTE), "{said}");
+            continue;
+        }
         assert_listed(&name, &made, blank.is_none(), code).unwrap();
-    }
-}
-
-/// The disk is marked clean as of the first flush. Its btrees are not there, only in the
-/// journal, so it is damaged, but the note comes all the same.
-#[test]
-fn a_disk_used_after_it_was_marked_clean_is_noticed() {
-    let clean = |sb: &mut [u8]| {
-        sb[FLAGS] |= CLEAN;
-        sb[CLEAN_SEQ..CLEAN_SEQ + 8].copy_from_slice(&FIRST.to_le_bytes());
-    };
-    let mut torn = written(FIRST + 1, MOUNTED + 1);
-    flipped(&mut torn);
-    for (name, entries, noted) in [
-        ("clean", vec![], false),
-        (
-            "clean-used",
-            vec![(SECOND_AT, written(FIRST + 1, MOUNTED + 1))],
-            true,
-        ),
-        // the disk was mounted again since, and shut down
-        (
-            "clean-left",
-            vec![(SECOND_AT, written(FIRST + 1, MOUNTED - 1))],
-            false,
-        ),
-        ("clean-torn", vec![(SECOND_AT, torn)], false),
-    ] {
-        let (_, code, said) = listed(&image_with(name, clean, &entries).unwrap()).unwrap();
-        assert_eq!(code, Some(6), "{name}: {said}");
-        assert_eq!(said.contains(NOTE.trim_end()), noted, "{name}: {said}");
     }
 }
 
@@ -425,27 +403,12 @@ fn assert_commands(made: &Image, code: i32, words: &str, last: &str) -> Result<(
 #[test]
 fn each_command_says_that_the_state_is_older() {
     let made = image("note", &[(SECOND_AT, newest(flipped))]).unwrap();
-    let last = "\n  This disk was not removed safely: newer or changed files may be missing";
-    assert_commands(&made, 0, NOTE, last).unwrap();
+    assert_commands(&made, 0, NOTE, "\nbcm: Export finished. ").unwrap();
 
     let entries = [
         (SECOND_AT, newest(without_magic)),
         (THIRD_AT, later(flipped)),
     ];
     let made = image("error", &entries).unwrap();
-    let last = format!("bcm: Export finished, but {OLDER}: newer files or changes");
-    assert_commands(&made, 6, OLDER, &last).unwrap();
-}
-
-#[test]
-fn the_time_of_the_last_mount_is_said_unless_the_journal_is_older() {
-    let time = "Everything that was on it at 06:54 UTC";
-    let vague = "The last changes may be lost; what was saved before them is not affected.";
-    for (name, time_of, text) in [("time", MOUNTED, time), ("older", MOUNTED - 1, vague)] {
-        let made = image(name, &[(SECOND_AT, written(FIRST + 1, time_of))]).unwrap();
-        let (names, code, said) = listed(&made).unwrap();
-        assert_eq!(names, ["d0", "lost+found"], "{said}");
-        assert_eq!(code, Some(0), "{said}");
-        assert!(said.contains(&format!("{NOTE}{text}")), "{said}");
-    }
+    assert_commands(&made, 6, OLDER, "bcm: Export finished with errors.").unwrap();
 }

@@ -4,7 +4,6 @@
 
 use crate::damage::{Damage, State, index_damaged};
 use crate::ending::{Ending, Good};
-use crate::left::LastUse;
 use bcm_core::error::{Class, Error, Result};
 use bcm_core::names::shorten;
 use std::fmt::Display;
@@ -21,10 +20,19 @@ const UNCHECKED_SUPERBLOCK: &str = "note: the superblock has no checksum, so not
                                     for what it says: a damaged field cannot be told from a \
                                     right one.";
 
+/// What is said of a disk whose last changes were cut off.
+const CUT_OFF: &str =
+    "This disk was not removed safely. The last changes were cut off and are lost.";
+
+/// What is said of a disk that lost data before this use of it.
+const MARKED: &str = "This disk is marked as having lost data earlier.";
+
 /// What is no error, but to be said.
 #[derive(Debug, Default)]
 pub struct Notes {
-    pub last_use: LastUse,
+    /// The last changes were cut off when the disk was used last.
+    pub cut_off: bool,
+    pub marked: bool,
     pub unchecked_superblock: bool,
     /// Not all disks were given: the words for that.
     pub missing: Option<String>,
@@ -191,16 +199,9 @@ impl<'a> Report<'a> {
     /// What is known of the image before anything of it is read, for a command that can
     /// run for hours: end() says it again, with what the reads found.
     pub fn begin(&mut self, damage: Option<Damage>, notes: Notes) {
-        if let Some(note) = notes.last_use.in_short() {
-            self.say(format_args!("note: {note}"));
-        }
-        match damage {
-            Some(damage) => {
-                for line in damage.lines(None) {
-                    self.say(line);
-                }
-            }
-            None => self.notes(notes),
+        self.notes(notes, damage.is_some());
+        for line in damage.iter().flat_map(|d| d.lines(None)) {
+            self.say(line);
         }
     }
 
@@ -338,8 +339,6 @@ impl<'a> Report<'a> {
             names: self.names,
             list,
             stopped: stopped.map(shorten),
-            older: false,
-            last_use: None,
             damage: Vec::new(),
             nothing: false,
             rescue,
@@ -379,8 +378,18 @@ impl<'a> Report<'a> {
         }
     }
 
-    /// What there is to say of an image that is not known to be damaged.
-    fn notes(&mut self, notes: Notes) {
+    /// What there is to say of an image, @damaged or not. Without its disks the damage
+    /// says so itself.
+    fn notes(&mut self, notes: Notes, damaged: bool) {
+        if notes.cut_off {
+            self.say(CUT_OFF);
+        }
+        if notes.marked {
+            self.say(MARKED);
+        }
+        if damaged {
+            return;
+        }
         if notes.unchecked_superblock {
             self.say(UNCHECKED_SUPERBLOCK);
         }
@@ -389,22 +398,15 @@ impl<'a> Report<'a> {
         }
     }
 
-    /// The end of a command that came to @done on an image with @damage, or else
-    /// with @notes. All there is to say is said,
+    /// The end of a command that came to @done on an image with @damage and
+    /// @notes. All there is to say is said,
     /// but for the last, which is its error; its class is that of @done, else
     /// of what was not written, else of what was not read, else of a name.
     pub fn end(&mut self, done: Result<()>, damage: Option<Damage>, notes: Notes) -> Result<()> {
         if done.as_ref().is_err_and(|e| e.class == Class::NotFound) {
             self.ending = None;
         }
-        let whole = damage.is_none() && !self.any_unread();
-        if let Some(note) = notes.last_use.note(whole) {
-            self.say(note);
-        }
-        let last_use = notes.last_use;
-        if damage.is_none() {
-            self.notes(notes);
-        }
+        self.notes(notes, damage.is_some());
         let class = match &done {
             Err(e) => Some(e.class),
             Ok(()) if self.unwritten != 0 => Some(Class::HostIo),
@@ -413,7 +415,6 @@ impl<'a> Report<'a> {
             Ok(()) => None,
         };
         let state = damage.as_ref().map_or(State::Healthy, Damage::state);
-        let older = damage.as_ref().is_some_and(Damage::older);
         let files = (self.unchecked != 0).then(|| match (&self.ending, self.unchecked) {
             (Some(_), 1) => "1 file was copied that could not be checked".into(),
             (Some(_), n) => format!("{n} files were copied that could not be checked"),
@@ -430,8 +431,6 @@ impl<'a> Report<'a> {
         };
         let mut words = Vec::new();
         if let Some(mut ending) = self.ending.take() {
-            ending.older = older;
-            ending.last_use = last_use.in_short();
             ending.damage = damage;
             let why = done.err().map_or(String::new(), |e| e.msg);
             words.push(ending.text(state, &why));
@@ -462,7 +461,6 @@ impl<'a> Report<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::left::Left;
 
     fn end(done: Result<()>, damage: bool, unread: bool) -> (Result<()>, String) {
         let mut err = Vec::new();
@@ -480,19 +478,19 @@ mod tests {
 
     #[test]
     fn a_long_command_says_what_is_known_before_it_begins() {
-        let begin = |damage, left| {
+        let begin = |damage, cut_off| {
             let mut err = Vec::new();
             let notes = Notes {
-                last_use: LastUse::new(left, 0, 0),
+                cut_off,
                 ..Notes::default()
             };
             Report::new(&mut err).begin(damage, notes);
             String::from_utf8(err).unwrap()
         };
-        assert_eq!(begin(None, Left::ShutDown), "");
-        let said = begin(None, Left::CutOff);
-        assert!(said.starts_with("bcm: note: This disk was not removed safely"));
-        let said = begin(Some(Damage::of_btrees(&["snapshots"])), Left::ShutDown);
+        assert_eq!(begin(None, false), "");
+        let said = begin(None, true);
+        assert_eq!(said, format!("bcm: {CUT_OFF}\n"));
+        let said = begin(Some(Damage::of_btrees(&["snapshots"])), false);
         assert!(
             said.starts_with("bcm: Part of the disk's index is damaged"),
             "{said}"
@@ -762,72 +760,48 @@ mod tests {
     }
 
     #[test]
-    fn a_disk_not_removed_safely_is_a_note_and_said_at_the_end_of_an_export() {
-        const NOTE: &str = "bcm: note: This disk was not removed safely.";
-        for (damaged, left, noted) in [
-            (false, Left::CutOff, true),
-            (false, Left::ShutDown, false),
-            (true, Left::CutOff, true),
-        ] {
-            let mut err = Vec::new();
-            let damage = damaged.then(|| Damage::of_btrees(&["inodes"]));
-            let notes = Notes {
-                last_use: LastUse::new(left, 0, 0),
-                ..Notes::default()
-            };
-            let r = Report::new(&mut err).end(Ok(()), damage, notes);
-            assert_eq!(r.is_ok(), !damaged);
-            let said = String::from_utf8(err).unwrap();
-            assert_eq!(said.starts_with(NOTE), noted, "{said}");
-            assert_eq!(said.lines().count(), usize::from(noted), "{said}");
-            assert_eq!(said.contains("not affected"), noted && !damaged, "{said}");
+    fn a_disk_not_removed_safely_and_a_mark_are_a_line_each_and_no_error() {
+        let lines = format!("bcm: {CUT_OFF}\nbcm: {MARKED}\n");
+        for damaged in [false, true] {
+            for export in [false, true] {
+                let mut err = Vec::new();
+                let mut report = Report::new(&mut err);
+                if export {
+                    report.keep();
+                    report.ended(GOOD, false, None, None, |_| Ok("list".into()));
+                }
+                let damage = damaged.then(|| Damage::of_btrees(&["inodes"]));
+                let notes = Notes {
+                    cut_off: true,
+                    marked: true,
+                    ..Notes::default()
+                };
+                assert_eq!(report.end(Ok(()), damage, notes).is_ok(), !damaged);
+                let said = String::from_utf8(err).unwrap();
+                let last = "bcm: Export finished. 3 files copied.\n";
+                let last = if export && !damaged { last } else { "" };
+                assert_eq!(said, format!("{lines}{last}"));
+            }
         }
-
-        let mut err = Vec::new();
-        let mut report = Report::new(&mut err);
-        report.keep();
-        report.ended(Good::default(), false, None, None, |_| Ok("list".into()));
-        let notes = Notes {
-            last_use: LastUse::new(Left::CutOff, 0, 0),
-            ..Notes::default()
-        };
-        assert_eq!(report.end(Ok(()), None, notes), Ok(()));
-        let said = String::from_utf8(err).unwrap();
-        assert!(said.starts_with(NOTE), "{said}");
-        let last = "\nbcm: Export finished. 0 files copied.\n  This disk was not removed \
-                    safely: newer or changed files may be missing\n";
-        assert!(said.ends_with(last), "{said}");
     }
 
     #[test]
     fn r1_an_older_state_never_ends_well() {
-        const OLDER: &str = "this is an older state of the image";
-        let mut err = Vec::new();
+        const OLDER: &str = "The newest changes on this disk are damaged and were left out.";
         let damage = || Some(Damage::of_an_older_state());
+        let mut err = Vec::new();
         let r = Report::new(&mut err).end(Ok(()), damage(), Notes::default());
-        let e = r.unwrap_err();
-        assert_eq!(e.class, Class::Read);
-        assert!(e.msg.starts_with(OLDER), "{}", e.msg);
+        assert_eq!(r, Err(Error::new(Class::Read, OLDER)));
 
-        // the last words of an export say it too, whatever it copied
         for rescue in [false, true] {
-            let mut err = Vec::new();
             let mut report = Report::new(&mut err);
             report.keep();
-            report.ended(Good::default(), rescue, None, None, |_| Ok("list".into()));
+            report.ended(GOOD, rescue, None, None, |_| Ok("list".into()));
             let r = report.end(Ok(()), damage(), Notes::default());
-            let e = r.unwrap_err();
-            assert_eq!(e.class, Class::Read);
-            assert_eq!(
-                e.msg,
-                format!(
-                    "Export finished, but {OLDER}: newer files or changes can be missing.\n  \
-                     0 files copied\n{}",
-                    damage().unwrap().lines(None)[0]
-                )
-            );
-            assert!(err.is_empty());
+            let said = format!("Export finished with errors.\n  3 files copied\n{OLDER}");
+            assert_eq!(r, Err(Error::new(Class::Read, said)));
         }
+        assert!(err.is_empty());
     }
 
     #[test]
